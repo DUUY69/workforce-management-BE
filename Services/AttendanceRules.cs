@@ -1,99 +1,135 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using WorkforceManagement.Api.Data;
 
 namespace WorkforceManagement.Api.Services;
 
-public static class AttendanceStatuses
-{
-    public const string Worked = "Worked";
-    public const string Absent = "Absent";
-
-    public static string Label(string? status) => status switch
-    {
-        Worked => "Đi làm",
-        Absent => "Không đi làm",
-        _ => status ?? ""
-    };
-
-    public static bool IsValid(string? status)
-        => status == Worked || status == Absent;
-}
-
 public static class AttendanceRules
 {
-    /// <summary>Giờ chuẩn: ca đăng ký đã duyệt → giờ ca; không thì cấu hình cửa hàng trong DB.</summary>
-    public static async Task<decimal> GetStandardHoursAsync(
-        AppDbContext db, int employeeId, int storeId, DateOnly workDate, CancellationToken ct = default)
-    {
-        var shiftReg = await db.ShiftRegistrations
-            .Include(r => r.Shift)
-            .Where(r => r.EmployeeId == employeeId
-                && r.StoreId == storeId
-                && r.WorkDate == workDate
-                && r.Status == "Approved")
-            .FirstOrDefaultAsync(ct);
+	public static async Task<decimal> GetStandardHoursAsync(AppDbContext db, int employeeId, int storeId, DateOnly workDate, int? shiftRegistrationId = null, CancellationToken ct = default(CancellationToken))
+	{
+		List<ShiftRegistration> list = await (from r in db.ShiftRegistrations.AsNoTracking()
+			where r.EmployeeId == employeeId && r.StoreId == storeId && r.WorkDate == workDate && r.Status == "Approved"
+			orderby r.StartTime
+			select r).ToListAsync(ct);
+		if (list.Count > 0)
+		{
+			List<ShiftBlockMerge.Block> list2 = ShiftBlockMerge.MergeAdjacent(list);
+			if (shiftRegistrationId.HasValue)
+			{
+				ShiftBlockMerge.Block block = ShiftBlockMerge.FindBlockContaining(list2, shiftRegistrationId.Value);
+				if (block != null)
+				{
+					return CalcWorkedHours(block.StartTime, block.EndTime);
+				}
+				ShiftRegistration shiftRegistration = list.FirstOrDefault((ShiftRegistration r) => r.Id == shiftRegistrationId.Value);
+				if (shiftRegistration != null)
+				{
+					return CalcWorkedHours(shiftRegistration.StartTime, shiftRegistration.EndTime);
+				}
+			}
+			if (list2.Count == 1)
+			{
+				return CalcWorkedHours(list2[0].StartTime, list2[0].EndTime);
+			}
+		}
+		var anon = await (from s in db.Stores.AsNoTracking()
+			where s.Id == storeId
+			select new { s.StandardWorkHoursPerDay }).FirstOrDefaultAsync(ct);
+		if (anon == null)
+		{
+			throw new InvalidOperationException($"Không tìm thấy cửa hàng Id={storeId} trong DB.");
+		}
+		if (anon.StandardWorkHoursPerDay <= 0m)
+		{
+			throw new InvalidOperationException($"Cửa hàng Id={storeId} chưa cấu hình StandardWorkHoursPerDay hợp lệ trong DB.");
+		}
+		return anon.StandardWorkHoursPerDay;
+	}
 
-        if (shiftReg != null)
-        {
-            var span = shiftReg.EndTime.ToTimeSpan() - shiftReg.StartTime.ToTimeSpan();
-            return Math.Round((decimal)span.TotalHours, 2);
-        }
+	public static async Task<(decimal StandardHours, decimal OtMultiplier, string? ShiftName)> GetWorkContextAsync(AppDbContext db, int employeeId, int storeId, DateOnly workDate, CancellationToken ct = default(CancellationToken))
+	{
+		ShiftRegistration shiftReg = await (from r in db.ShiftRegistrations.Include((ShiftRegistration r) => r.Shift)
+			where r.EmployeeId == employeeId && r.StoreId == storeId && r.WorkDate == workDate && r.Status == "Approved"
+			select r).FirstOrDefaultAsync(ct);
+		Store store = (await db.Stores.AsNoTracking().FirstOrDefaultAsync((Store s) => s.Id == storeId, ct)) ?? throw new InvalidOperationException($"Không tìm thấy cửa hàng Id={storeId} trong DB.");
+		if (shiftReg != null)
+		{
+			TimeSpan timeSpan = shiftReg.EndTime.ToTimeSpan() - shiftReg.StartTime.ToTimeSpan();
+			string item = shiftReg.Shift?.Name ?? $"{shiftReg.StartTime:HH\\:mm}–{shiftReg.EndTime:HH\\:mm}";
+			return (StandardHours: Math.Round((decimal)timeSpan.TotalHours, 2), OtMultiplier: store.OvertimeRateMultiplier, ShiftName: item);
+		}
+		return (StandardHours: store.StandardWorkHoursPerDay, OtMultiplier: store.OvertimeRateMultiplier, ShiftName: null);
+	}
 
-        var store = await db.Stores.AsNoTracking()
-            .Where(s => s.Id == storeId)
-            .Select(s => new { s.StandardWorkHoursPerDay })
-            .FirstOrDefaultAsync(ct);
+	public static decimal CalcWorkedHours(TimeOnly checkIn, TimeOnly checkOut)
+	{
+		if (checkOut <= checkIn)
+		{
+			return 0m;
+		}
+		// Chỉ tính theo phút nguyên (không Round thập phân giờ).
+		// VD 103 giờ 55 phút → 6235/60 — lưu/tính/hiện cùng một số.
+		TimeSpan span = checkOut.ToTimeSpan() - checkIn.ToTimeSpan();
+		int totalMinutes = (int)Math.Round(span.TotalMinutes, MidpointRounding.AwayFromZero);
+		if (totalMinutes < 0) return 0m;
+		return totalMinutes / 60m;
+	}
 
-        if (store == null)
-            throw new InvalidOperationException($"Không tìm thấy cửa hàng Id={storeId} trong DB.");
+	/// <summary>Không tách OT: giờ làm thực tế (đã QL xác nhận) tính hết vào WorkedHours.</summary>
+	public static decimal CalcOvertimeHours(decimal workedHours, decimal standardHours)
+	{
+		_ = workedHours;
+		_ = standardHours;
+		return 0m;
+	}
 
-        if (store.StandardWorkHoursPerDay <= 0)
-            throw new InvalidOperationException(
-                $"Cửa hàng Id={storeId} chưa cấu hình StandardWorkHoursPerDay hợp lệ trong DB.");
+	public static TimeOnly EffectiveCheckIn(TimeOnly scheduledStart, TimeOnly actualPunch)
+	{
+		if (!(actualPunch < scheduledStart))
+		{
+			return actualPunch;
+		}
+		return scheduledStart;
+	}
 
-        return store.StandardWorkHoursPerDay;
-    }
+	public static TimeOnly EffectiveCheckOut(TimeOnly scheduledEnd, TimeOnly actualPunch)
+	{
+		// Ra trễ hơn ca ĐK → chỉ tính đến giờ kết thúc ca (không vượt ca). QL vẫn có thể sửa tay.
+		if (actualPunch > scheduledEnd)
+		{
+			return scheduledEnd;
+		}
+		return actualPunch;
+	}
 
-    public static async Task<(decimal StandardHours, decimal OtMultiplier, string? ShiftName)> GetWorkContextAsync(
-        AppDbContext db, int employeeId, int storeId, DateOnly workDate, CancellationToken ct = default)
-    {
-        var shiftReg = await db.ShiftRegistrations
-            .Include(r => r.Shift)
-            .Where(r => r.EmployeeId == employeeId
-                && r.StoreId == storeId
-                && r.WorkDate == workDate
-                && r.Status == "Approved")
-            .FirstOrDefaultAsync(ct);
+	public static (TimeOnly CheckIn, TimeOnly CheckOut) ResolveFinalTimes(TimeOnly scheduledStart, TimeOnly scheduledEnd, TimeOnly actualIn, TimeOnly actualOut)
+	{
+		TimeOnly timeOnly = EffectiveCheckIn(scheduledStart, actualIn);
+		TimeOnly timeOnly2 = EffectiveCheckOut(scheduledEnd, actualOut);
+		if (timeOnly2 <= timeOnly)
+		{
+			timeOnly2 = ((actualOut > timeOnly) ? actualOut : scheduledEnd);
+			// Vẫn không vượt quá giờ kết thúc ca nếu có thể
+			if (timeOnly2 > scheduledEnd && actualOut <= scheduledEnd)
+				timeOnly2 = scheduledEnd;
+			if (timeOnly2 > scheduledEnd && actualOut > scheduledEnd)
+				timeOnly2 = scheduledEnd;
+		}
+		return (CheckIn: timeOnly, CheckOut: timeOnly2);
+	}
 
-        var store = await db.Stores.AsNoTracking().FirstOrDefaultAsync(s => s.Id == storeId, ct)
-            ?? throw new InvalidOperationException($"Không tìm thấy cửa hàng Id={storeId} trong DB.");
-
-        if (shiftReg != null)
-        {
-            var span = shiftReg.EndTime.ToTimeSpan() - shiftReg.StartTime.ToTimeSpan();
-            var label = shiftReg.Shift?.Name ?? $"{shiftReg.StartTime:HH\\:mm}–{shiftReg.EndTime:HH\\:mm}";
-            return (Math.Round((decimal)span.TotalHours, 2), store.OvertimeRateMultiplier, label);
-        }
-
-        return (store.StandardWorkHoursPerDay, store.OvertimeRateMultiplier, null);
-    }
-
-    public static decimal CalcWorkedHours(TimeOnly checkIn, TimeOnly checkOut)
-    {
-        if (checkOut <= checkIn) return 0;
-        return Math.Round((decimal)(checkOut.ToTimeSpan() - checkIn.ToTimeSpan()).TotalHours, 2);
-    }
-
-    public static decimal CalcOvertimeHours(decimal workedHours, decimal standardHours)
-        => Math.Max(0, Math.Round(workedHours - standardHours, 2));
-
-    public static void ApplyWorkedTimes(
-        Attendance record, TimeOnly checkIn, TimeOnly checkOut, decimal standardHours)
-    {
-        record.CheckIn = checkIn;
-        record.CheckOut = checkOut;
-        record.Status = AttendanceStatuses.Worked;
-        var worked = CalcWorkedHours(checkIn, checkOut);
-        record.OvertimeHours = CalcOvertimeHours(worked, standardHours);
-    }
+	public static void ApplyWorkedTimes(Attendance record, TimeOnly checkIn, TimeOnly checkOut, decimal standardHours)
+	{
+		record.CheckIn = checkIn;
+		record.CheckOut = checkOut;
+		record.Status = "Worked";
+		_ = standardHours;
+		_ = CalcWorkedHours(checkIn, checkOut);
+		record.OvertimeHours = 0m;
+	}
 }

@@ -1,82 +1,106 @@
+using System.Collections.Generic;
+using System.Linq;
 using System.Security.Claims;
+using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using WorkforceManagement.Api.Data;
 
 namespace WorkforceManagement.Api.Services;
 
-/// <summary>Phạm vi cửa hàng theo tài khoản: Admin = tất cả; Manager/Employee = CH được gán.</summary>
 public class UserStoreScope
 {
-    private readonly AppDbContext _db;
-    private readonly ClaimsPrincipal _user;
-    private List<int>? _managedStoreIds;
-    private bool _loaded;
+	private readonly AppDbContext _db;
 
-    public UserStoreScope(AppDbContext db, ClaimsPrincipal user)
-    {
-        _db = db;
-        _user = user;
-    }
+	private readonly ClaimsPrincipal _user;
 
-    public string Role => _user.FindFirstValue(ClaimTypes.Role) ?? "";
-    public bool IsAdmin => Role == "Admin";
-    public bool IsManager => Role == "Manager";
+	private List<int>? _managedStoreIds;
 
-    public int? EmployeeId
-    {
-        get
-        {
-            var raw = _user.FindFirstValue("employeeId");
-            return int.TryParse(raw, out var id) && id > 0 ? id : null;
-        }
-    }
+	private bool _loaded;
 
-    /// <summary>null = mọi cửa hàng (Admin); rỗng = không có quyền CH nào.</summary>
-    public async Task<List<int>?> GetManagedStoreIdsAsync()
-    {
-        if (_loaded) return _managedStoreIds;
-        _loaded = true;
+	public string Role => _user.FindFirstValue("http://schemas.microsoft.com/ws/2008/06/identity/claims/role") ?? "";
 
-        if (IsAdmin)
-        {
-            _managedStoreIds = null;
-            return null;
-        }
+	public bool IsAdmin => Role == "Admin";
 
-        if (EmployeeId == null)
-        {
-            _managedStoreIds = new List<int>();
-            return _managedStoreIds;
-        }
+	public bool IsManager => Role == "Manager";
 
-        _managedStoreIds = await _db.EmployeeStores
-            .Where(es => es.EmployeeId == EmployeeId.Value)
-            .Select(es => es.StoreId)
-            .Distinct()
-            .ToListAsync();
-        return _managedStoreIds;
-    }
+	public int? EmployeeId
+	{
+		get
+		{
+			string s = _user.FindFirstValue("employeeId");
+			if (!int.TryParse(s, out var result) || result <= 0)
+			{
+				return null;
+			}
+			return result;
+		}
+	}
 
-    public async Task<bool> CanAccessStoreAsync(int storeId)
-    {
-        var ids = await GetManagedStoreIdsAsync();
-        if (ids == null) return true;
-        return ids.Contains(storeId);
-    }
+	public UserStoreScope(AppDbContext db, ClaimsPrincipal user)
+	{
+		_db = db;
+		_user = user;
+	}
 
-    public async Task<bool> CanAccessEmployeeAsync(int employeeId)
-    {
-        var ids = await GetManagedStoreIdsAsync();
-        if (ids == null) return true;
-        if (ids.Count == 0) return false;
-        return await _db.EmployeeStores.AnyAsync(es =>
-            es.EmployeeId == employeeId && ids.Contains(es.StoreId));
-    }
+	public async Task<List<int>?> GetManagedStoreIdsAsync()
+	{
+		if (_loaded)
+		{
+			return _managedStoreIds;
+		}
+		_loaded = true;
+		if (IsAdmin)
+		{
+			_managedStoreIds = null;
+			return null;
+		}
+		if (!EmployeeId.HasValue)
+		{
+			_managedStoreIds = new List<int>();
+			return _managedStoreIds;
+		}
+		if (IsManager)
+		{
+			_managedStoreIds = await (from s in _db.Stores
+				where s.ManagerEmployeeId == (int?)EmployeeId.Value && s.IsActive
+				select s.Id).ToListAsync();
+			return _managedStoreIds;
+		}
+		_managedStoreIds = await (from es in _db.EmployeeStores
+			where es.EmployeeId == EmployeeId.Value
+			select es.StoreId).Distinct().ToListAsync();
+		return _managedStoreIds;
+	}
 
-    /// <summary>Kiểm tra storeId lọc từ query; trả về false nếu manager chọn CH ngoài phạm vi.</summary>
-    public async Task<bool> IsStoreFilterAllowedAsync(int? storeId)
-    {
-        if (!storeId.HasValue) return true;
-        return await CanAccessStoreAsync(storeId.Value);
-    }
+	public async Task<bool> CanAccessStoreAsync(int storeId)
+	{
+		return (await GetManagedStoreIdsAsync())?.Contains(storeId) ?? true;
+	}
+
+	public async Task<bool> CanAccessEmployeeAsync(int employeeId)
+	{
+		if (EmployeeId.HasValue && EmployeeId.Value == employeeId)
+		{
+			return true;
+		}
+		List<int> ids = await GetManagedStoreIdsAsync();
+		if (ids == null)
+		{
+			return true;
+		}
+		if (ids.Count == 0)
+		{
+			return false;
+		}
+		return await _db.EmployeeStores.AnyAsync((EmployeeStore es) => es.EmployeeId == employeeId && ids.Contains(es.StoreId));
+	}
+
+	public async Task<bool> IsStoreFilterAllowedAsync(int? storeId)
+	{
+		if (!storeId.HasValue)
+		{
+			return true;
+		}
+		return await CanAccessStoreAsync(storeId.Value);
+	}
 }

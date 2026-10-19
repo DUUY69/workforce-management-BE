@@ -1,4 +1,9 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using WorkforceManagement.Api.Data;
 using WorkforceManagement.Api.Models.Payroll;
 
@@ -6,224 +11,875 @@ namespace WorkforceManagement.Api.Services;
 
 public class PayrollService
 {
-    private readonly AppDbContext _db;
+	private readonly AppDbContext _db;
+	private readonly IConfiguration _config;
 
-    public PayrollService(AppDbContext db) => _db = db;
+	public PayrollService(AppDbContext db, IConfiguration config)
+	{
+		_db = db;
+		_config = config;
+	}
 
-    /// <summary>Tạo hoặc tính lại bảng lương cho store + tháng. Chỉ hoạt động khi chưa có hoặc đang Draft.</summary>
-    public async Task<PayrollDto> GenerateAsync(GeneratePayrollDto req, int createdBy)
-    {
-        var existing = await _db.Payrolls
-            .Include(p => p.Details)
-            .FirstOrDefaultAsync(p => p.StoreId == req.StoreId && p.Month == req.Month && p.Year == req.Year);
+	private int EmployeeConfirmDays =>
+		Math.Clamp(_config.GetValue("Payroll:EmployeeConfirmDays", 7), 1, 90);
 
-        if (existing != null && existing.Status != "Draft")
-            throw new InvalidOperationException($"Bảng lương tháng {req.Month}/{req.Year} đã {existing.Status}, không thể tính lại.");
+	public async Task<PayrollDto> GenerateAsync(GeneratePayrollDto req, int createdBy)
+	{
+		Store store = (await _db.Stores.AsNoTracking().FirstOrDefaultAsync((Store s) => s.Id == req.StoreId))
+			?? throw new InvalidOperationException($"Không tìm thấy cửa hàng Id={req.StoreId} trong DB.");
+		if (store.StandardWorkHoursPerDay <= 0m)
+		{
+			throw new InvalidOperationException("Cửa hàng chưa cấu hình giờ công chuẩn/ngày trong DB.");
+		}
+		DateOnly dateFrom = new DateOnly(req.Year, req.Month, 1);
+		DateOnly dateTo = dateFrom.AddMonths(1).AddDays(-1);
+		List<Attendance> attendances = await _db.Attendances.Where((Attendance a) =>
+			a.StoreId == req.StoreId
+			&& a.WorkDate >= dateFrom
+			&& a.WorkDate <= dateTo
+			&& a.Status == "Worked"
+			&& a.ReviewStatus == "Confirmed"
+			&& a.CheckOut != null).ToListAsync();
+		List<int> employeeIds = attendances.Select((Attendance a) => a.EmployeeId).Distinct().ToList();
+		if (employeeIds.Count == 0)
+		{
+			throw new InvalidOperationException($"Không có chấm công «Đi làm» đã ra ca tại cửa hàng này trong tháng {req.Month}/{req.Year}.");
+		}
+		List<Employee> employees = await _db.Employees.Where((Employee e) => employeeIds.Contains(e.Id) && e.IsActive).ToListAsync();
+		List<SalaryCoefficient> coefficients = await (from sc in _db.SalaryCoefficients
+			where employeeIds.Contains(sc.EmployeeId) && sc.EffectiveFrom <= dateFrom
+			orderby sc.EffectiveFrom descending, sc.CreatedAt descending
+			select sc).ToListAsync();
+		Dictionary<int, EmployeeInsurance> insurances = await (from i in _db.EmployeeInsurances.Include((EmployeeInsurance i) => i.InsuranceRate)
+			where employeeIds.Contains(i.EmployeeId)
+			select i).ToDictionaryAsync((EmployeeInsurance i) => i.EmployeeId);
+		Dictionary<DateOnly, (decimal Multiplier, string Name)> holidayMap = (await _db.Holidays
+			.Where((Holiday h) => h.IsActive && h.Date >= dateFrom && h.Date <= dateTo)
+			.ToListAsync())
+			.GroupBy(h => h.Date)
+			.ToDictionary(g => g.Key, g =>
+			{
+				Holiday h = g.First();
+				return (h.Multiplier, string.IsNullOrWhiteSpace(h.Name) ? "Ngày lễ" : h.Name);
+			});
 
-        var store = await _db.Stores.AsNoTracking().FirstOrDefaultAsync(s => s.Id == req.StoreId)
-            ?? throw new InvalidOperationException($"Không tìm thấy cửa hàng Id={req.StoreId} trong DB.");
-        if (store.StandardWorkHoursPerDay <= 0)
-            throw new InvalidOperationException("Cửa hàng chưa cấu hình giờ công chuẩn/ngày trong DB.");
+		// Mỗi lần tính = 1 bản ghi mới (không ghi đè bản cũ).
+		Payroll payroll = new Payroll
+		{
+			StoreId = req.StoreId,
+			Month = req.Month,
+			Year = req.Year,
+			CreatedBy = createdBy,
+			CreatedAt = DateTime.UtcNow,
+			Status = "Draft",
+		};
+		_db.Payrolls.Add(payroll);
+		await _db.SaveChangesAsync();
 
-        // Chấm công tại cửa hàng này trong tháng (nguồn tính lương — không gắn 1 NV / 1 CH)
-        var dateFrom = new DateOnly(req.Year, req.Month, 1);
-        var dateTo = dateFrom.AddMonths(1).AddDays(-1);
+		List<PayrollDetail> list = new List<PayrollDetail>();
+		foreach (Employee emp in employees)
+		{
+			List<Attendance> list2 = attendances.Where((Attendance a) => a.EmployeeId == emp.Id).ToList();
+			if (list2.Count == 0)
+			{
+				continue;
+			}
+			int distinctDays = list2.Select((Attendance a) => a.WorkDate).Distinct().Count();
+			decimal attendanceDays = distinctDays;
+			// Cộng giờ đúng phút — không làm tròn trước khi nhân đơn giá.
+			decimal workedHours = list2.Sum((Attendance a) => a.WorkedHours);
+			const decimal overtimeHours = 0m;
+			SalaryCoefficient salaryCoefficient = coefficients.FirstOrDefault((SalaryCoefficient sc) => sc.EmployeeId == emp.Id);
+			decimal num2 = salaryCoefficient?.BaseSalaryPerHour ?? 0m;
+			string text = salaryCoefficient?.SalaryType ?? "Hourly";
+			decimal coef = (salaryCoefficient != null && salaryCoefficient.Coefficient > 0m) ? salaryCoefficient.Coefficient : 1m;
+			decimal hoursPerCong = store.StandardWorkHoursPerDay > 0m ? store.StandardWorkHoursPerDay : 8m;
 
-        var attendances = await _db.Attendances
-            .Where(a => a.StoreId == req.StoreId
-                && a.WorkDate >= dateFrom && a.WorkDate <= dateTo
-                && a.Status == AttendanceStatuses.Worked
-                && a.CheckOut != null)
-            .ToListAsync();
+			decimal cong = list2
+				.GroupBy((Attendance a) => a.WorkDate)
+				.Sum((IGrouping<DateOnly, Attendance> g) =>
+				{
+					decimal dayHours = g.Sum((Attendance a) => a.WorkedHours);
+					if (dayHours <= 0m) return 0m;
+					return Math.Min(1m, dayHours / hoursPerCong);
+				});
+			decimal workedDays = Math.Round(cong, 2, MidpointRounding.AwayFromZero);
 
-        var employeeIds = attendances.Select(a => a.EmployeeId).Distinct().ToList();
-        if (employeeIds.Count == 0)
-            throw new InvalidOperationException(
-                $"Không có chấm công «Đi làm» đã ra ca tại cửa hàng này trong tháng {req.Month}/{req.Year}.");
+			decimal grossSalary;
+			List<string> noteParts = new List<string>();
+			if (text == "Monthly")
+			{
+				const decimal standardCong = 26m;
+				decimal congForPay = Math.Min(workedDays, standardCong);
+				decimal monthlyPay = num2 * coef;
+				decimal missingCong = Math.Max(0m, standardCong - congForPay);
+				// Đơn giá 1 công thiếu = lương tháng / 26 (chuẩn công), không chia 30.
+				grossSalary = Math.Round(monthlyPay - (monthlyPay / standardCong) * missingCong, 0, MidpointRounding.AwayFromZero);
+				if (grossSalary < 0m) grossSalary = 0m;
+				if (grossSalary > monthlyPay) grossSalary = monthlyPay;
 
-        var employees = await _db.Employees
-            .Where(e => employeeIds.Contains(e.Id) && e.IsActive)
-            .ToListAsync();
+				decimal dailyRate = monthlyPay / standardCong;
+				foreach (DateOnly holidayDate in list2.Select((Attendance a) => a.WorkDate).Distinct())
+				{
+					if (holidayMap.TryGetValue(holidayDate, out var hol))
+					{
+						decimal extra = Math.Round(dailyRate * (hol.Multiplier - 1m), 0, MidpointRounding.AwayFromZero);
+						if (extra > 0m)
+						{
+							grossSalary += extra;
+							noteParts.Add($"Cộng lương ngày lễ «{hol.Name}» {holidayDate:dd/MM}: +{extra:N0}đ (x{hol.Multiplier}, đã cộng vào lương gộp)");
+						}
+					}
+				}
+			}
+			else
+			{
+				grossSalary = default(decimal);
+				foreach (Attendance item2 in list2)
+				{
+					decimal h = item2.WorkedHours;
+					if (holidayMap.TryGetValue(item2.WorkDate, out var hol))
+					{
+						decimal dayPay = Math.Round(h * num2 * coef * hol.Multiplier, 0, MidpointRounding.AwayFromZero);
+						decimal basePay = Math.Round(h * num2 * coef, 0, MidpointRounding.AwayFromZero);
+						decimal extra = dayPay - basePay;
+						grossSalary += dayPay;
+						if (extra > 0m)
+						{
+							noteParts.Add($"Cộng lương ngày lễ «{hol.Name}» {item2.WorkDate:dd/MM}: +{extra:N0}đ (x{hol.Multiplier}, đã cộng vào lương gộp)");
+						}
+						continue;
+					}
+					grossSalary += h * num2 * coef;
+				}
+				// Chỉ làm tròn tiền VND cuối kỳ; giờ/phút giữ nguyên khi nhân.
+				grossSalary = Math.Round(grossSalary, 0, MidpointRounding.AwayFromZero);
+			}
+			decimal num5 = default(decimal);
+			int num6 = (dateFrom.Year - emp.StartDate.Year) * 12 + (dateFrom.Month - emp.StartDate.Month);
+			if (num6 > 2 && emp.DateOfBirth.HasValue && emp.DateOfBirth.Value.Month == req.Month)
+			{
+				num5 = 300000m;
+				noteParts.Add($"Thưởng sinh nhật T.{req.Month}/{req.Year}: +{num5:N0}đ (sinh nhật {emp.DateOfBirth.Value:dd/MM}, cột Thưởng — không phải Phụ cấp)");
+			}
+			decimal num7 = default(decimal);
+			if (insurances.TryGetValue(emp.Id, out var value3) && value3.Mode == "CompanyProvided")
+			{
+				InsuranceRate insuranceRate = value3.InsuranceRate;
+				if (insuranceRate != null && insuranceRate.IsActive)
+				{
+					num7 = insuranceRate.Amount;
+				}
+				else if (value3.MonthlyPremium > 0m)
+				{
+					num7 = value3.MonthlyPremium;
+				}
+			}
+			if (num7 > 0m)
+			{
+				noteParts.Add($"Trừ BH công ty: -{num7:N0}đ");
+			}
+			list.Add(new PayrollDetail
+			{
+				PayrollId = payroll.Id,
+				EmployeeId = emp.Id,
+				WorkedDays = workedDays,
+				AttendanceDays = attendanceDays,
+				WorkedHours = workedHours,
+				OvertimeHours = overtimeHours,
+				BaseSalaryPerHour = num2,
+				SalaryType = text,
+				Coefficient = coef,
+				GrossSalary = grossSalary,
+				Bonus = num5,
+				DeliveryAllowance = 0m,
+				InsuranceDeduction = num7,
+				Deduction = num7,
+				Note = noteParts.Count > 0 ? string.Join("; ", noteParts) : null
+			});
+		}
+		_db.PayrollDetails.AddRange(list);
+		payroll.TotalAmount = list.Sum((PayrollDetail d) => d.GrossSalary + d.Bonus + d.DeliveryAllowance - d.Deduction);
+		await AddAuditAsync(payroll.Id, createdBy, "Created", null, "Draft",
+			$"Tạo bảng lương T.{req.Month}/{req.Year} — {list.Count} NV, tổng {payroll.TotalAmount:N0} đ.");
+		await _db.SaveChangesAsync();
+		return await GetByIdAsync(payroll.Id);
+	}
 
-        var coefficients = await _db.SalaryCoefficients
-            .Where(sc => employeeIds.Contains(sc.EmployeeId) && sc.EffectiveFrom <= dateFrom)
-            .OrderByDescending(sc => sc.EffectiveFrom)
-            .ToListAsync();
+	public async Task<PayrollDto> GetByIdAsync(int id)
+	{
+		Payroll p = (await QueryPayrolls(includeDetails: true)
+			.FirstOrDefaultAsync((Payroll x) => x.Id == id)) ?? throw new KeyNotFoundException("Không tìm thấy bảng lương.");
+		int logCount = await SafeCountLogsAsync(id);
+		return MapDto(p, logCount);
+	}
 
-        // Tạo hoặc reset payroll
-        Payroll payroll;
-        if (existing != null)
-        {
-            payroll = existing;
-            _db.PayrollDetails.RemoveRange(existing.Details);
-        }
-        else
-        {
-            payroll = new Payroll
-            {
-                StoreId = req.StoreId,
-                Month = req.Month,
-                Year = req.Year,
-                CreatedBy = createdBy
-            };
-            _db.Payrolls.Add(payroll);
-            await _db.SaveChangesAsync();
-        }
+	public async Task<List<PayrollDto>> GetAllAsync(int? storeId, int? month, int? year, string? status)
+	{
+		IQueryable<Payroll> source = QueryPayrolls(includeDetails: false);
+		if (storeId.HasValue)
+			source = source.Where((Payroll x) => x.StoreId == storeId.Value);
+		if (month.HasValue)
+			source = source.Where((Payroll x) => x.Month == month.Value);
+		if (year.HasValue)
+			source = source.Where((Payroll x) => x.Year == year.Value);
+		if (!string.IsNullOrEmpty(status))
+			source = source.Where((Payroll x) => x.Status == status);
 
-        // Tính lương từng nhân viên
-        var details = new List<PayrollDetail>();
-        foreach (var emp in employees)
-        {
-            var empAttendances = attendances.Where(a => a.EmployeeId == emp.Id).ToList();
-            if (empAttendances.Count == 0) continue;
+		List<Payroll> rows = await source
+			.OrderByDescending((Payroll x) => x.Year)
+			.ThenByDescending((Payroll x) => x.Month)
+			.ThenByDescending((Payroll x) => x.CreatedAt)
+			.ThenByDescending((Payroll x) => x.Id)
+			.ToListAsync();
 
-            var workedDays = empAttendances.Count;
-            var workedHours = empAttendances.Sum(a => a.WorkedHours);
-            var overtimeHours = empAttendances.Sum(a => a.OvertimeHours);
+		List<int> ids = rows.Select(r => r.Id).ToList();
+		Dictionary<int, int> logCounts = await SafeLogCountsAsync(ids);
+		Dictionary<int, (decimal Hours, decimal Days, int Count, int Confirmed, int Pending)> aggregates = await SafeDetailAggregatesAsync(ids);
+		return rows.Select(p =>
+		{
+			PayrollDto dto = MapDto(p, logCounts.GetValueOrDefault(p.Id));
+			if (aggregates.TryGetValue(p.Id, out var agg))
+			{
+				dto.TotalWorkedHours = agg.Hours;
+				dto.TotalWorkedDays = agg.Days;
+				dto.EmployeeCount = agg.Count;
+				dto.ConfirmedEmployeeCount = agg.Confirmed;
+				dto.PendingConfirmCount = agg.Pending;
+			}
+			return dto;
+		}).ToList();
+	}
 
-            // Lấy hệ số lương hiệu lực tại tháng này
-            var coeff = coefficients.FirstOrDefault(sc => sc.EmployeeId == emp.Id);
-            var hourlyRate = coeff?.BaseSalaryPerHour ?? 0;
-            var coefficient = coeff?.Coefficient ?? 1.0m;
-            var regularHours = Math.Max(0, workedHours - overtimeHours);
-            var otRate = store.OvertimeRateMultiplier;
-            // Lương = (giờ thường + OT × hệ số OT) × đơn giá/giờ × hệ số NV
-            var grossSalary = Math.Round(
-                (regularHours * hourlyRate + overtimeHours * hourlyRate * otRate) * coefficient, 0);
+	private async Task<Dictionary<int, (decimal Hours, decimal Days, int Count, int Confirmed, int Pending)>> SafeDetailAggregatesAsync(List<int> payrollIds)
+	{
+		if (payrollIds.Count == 0)
+			return new Dictionary<int, (decimal, decimal, int, int, int)>();
+		try
+		{
+			return (await _db.PayrollDetails.AsNoTracking()
+				.Where(d => payrollIds.Contains(d.PayrollId))
+				.GroupBy(d => d.PayrollId)
+				.Select(g => new
+				{
+					PayrollId = g.Key,
+					Hours = g.Sum(d => d.WorkedHours),
+					Days = g.Sum(d => d.WorkedDays),
+					Count = g.Count(),
+					Confirmed = g.Count(d => d.EmployeeConfirmStatus == "Confirmed" || d.EmployeeConfirmStatus == "AutoConfirmed"),
+					Pending = g.Count(d => d.EmployeeConfirmStatus == "Pending"),
+				})
+				.ToListAsync())
+				.ToDictionary(x => x.PayrollId, x => (x.Hours, x.Days, x.Count, x.Confirmed, x.Pending));
+		}
+		catch
+		{
+			return new Dictionary<int, (decimal, decimal, int, int, int)>();
+		}
+	}
 
-            details.Add(new PayrollDetail
-            {
-                PayrollId = payroll.Id,
-                EmployeeId = emp.Id,
-                WorkedDays = workedDays,
-                WorkedHours = workedHours,
-                OvertimeHours = overtimeHours,
-                BaseSalaryPerHour = hourlyRate,
-                Coefficient = coefficient,
-                GrossSalary = grossSalary,
-                Bonus = 0,
-                Deduction = 0
-            });
-        }
+	public async Task<List<PayrollAuditLogDto>> GetLogsAsync(int payrollId)
+	{
+		try
+		{
+			List<PayrollAuditLog> logs = await _db.PayrollAuditLogs
+				.AsNoTracking()
+				.Include(l => l.ChangedByUser)
+				.Where(l => l.PayrollId == payrollId)
+				.OrderByDescending(l => l.CreatedAt)
+				.ThenByDescending(l => l.Id)
+				.ToListAsync();
+			return logs.Select(MapLogDto).ToList();
+		}
+		catch
+		{
+			return new List<PayrollAuditLogDto>();
+		}
+	}
 
-        _db.PayrollDetails.AddRange(details);
-        payroll.TotalAmount = details.Sum(d => d.GrossSalary + d.Bonus - d.Deduction);
-        await _db.SaveChangesAsync();
+	public async Task DeleteAsync(int id, bool isAdmin)
+	{
+		Payroll payroll = (await _db.Payrolls
+			.Include((Payroll x) => x.Details)
+			.Include((Payroll x) => x.Payments)
+			.FirstOrDefaultAsync((Payroll x) => x.Id == id))
+			?? throw new KeyNotFoundException("Không tìm thấy bảng lương.");
 
-        return await GetByIdAsync(payroll.Id);
-    }
+		if (!isAdmin && payroll.Status != "Draft")
+		{
+			throw new InvalidOperationException("Quản lý chỉ được xóa bảng lương ở trạng thái Nháp. Liên hệ Admin để xóa bảng đã duyệt/đã trả.");
+		}
 
-    public async Task<PayrollDto> GetByIdAsync(int id)
-    {
-        var p = await _db.Payrolls
-            .Include(x => x.Store)
-            .Include(x => x.Details).ThenInclude(d => d.Employee)
-            .FirstOrDefaultAsync(x => x.Id == id)
-            ?? throw new KeyNotFoundException("Không tìm thấy bảng lương.");
+		try
+		{
+			List<PayrollAuditLog> logs = await _db.PayrollAuditLogs.Where(l => l.PayrollId == id).ToListAsync();
+			if (logs.Count > 0)
+				_db.PayrollAuditLogs.RemoveRange(logs);
+		}
+		catch
+		{
+			// Bảng audit chưa có — bỏ qua.
+		}
+		if (payroll.Payments.Count > 0)
+			_db.Payments.RemoveRange(payroll.Payments);
+		if (payroll.Details.Count > 0)
+			_db.PayrollDetails.RemoveRange(payroll.Details);
+		_db.Payrolls.Remove(payroll);
+		await _db.SaveChangesAsync();
+	}
 
-        return MapDto(p);
-    }
+	public async Task<PayrollDto> ApproveAsync(int id, int approvedBy)
+	{
+		Payroll payroll = (await _db.Payrolls.Include((Payroll x) => x.Details).FirstOrDefaultAsync((Payroll x) => x.Id == id))
+			?? throw new KeyNotFoundException();
+		if (payroll.Status != "Draft")
+		{
+			throw new InvalidOperationException("Chỉ có thể duyệt bảng lương ở trạng thái Draft.");
+		}
+		string from = payroll.Status;
+		DateTime now = DateTime.UtcNow;
+		int days = EmployeeConfirmDays;
+		payroll.Status = "Approved";
+		payroll.ApprovedBy = approvedBy;
+		payroll.ApprovedAt = now;
+		payroll.EmployeeConfirmDeadline = now.AddDays(days);
+		foreach (PayrollDetail detail in payroll.Details)
+		{
+			detail.EmployeeConfirmStatus = "Pending";
+			detail.EmployeeConfirmedAt = null;
+		}
+		await AddAuditAsync(
+			id,
+			approvedBy,
+			"StatusChanged",
+			from,
+			"Approved",
+			$"Duyệt bảng lương. NV xác nhận trong {days} ngày (hạn {payroll.EmployeeConfirmDeadline:yyyy-MM-dd HH:mm} UTC); hết hạn tự xác nhận đúng.");
+		await _db.SaveChangesAsync();
+		return await GetByIdAsync(id);
+	}
 
-    public async Task<List<PayrollDto>> GetAllAsync(int? storeId, int? month, int? year, string? status)
-    {
-        var q = _db.Payrolls.Include(x => x.Store).Include(x => x.Details).ThenInclude(d => d.Employee).AsQueryable();
-        if (storeId.HasValue) q = q.Where(x => x.StoreId == storeId.Value);
-        if (month.HasValue) q = q.Where(x => x.Month == month.Value);
-        if (year.HasValue) q = q.Where(x => x.Year == year.Value);
-        if (!string.IsNullOrEmpty(status)) q = q.Where(x => x.Status == status);
-        var list = await q.OrderByDescending(x => x.Year).ThenByDescending(x => x.Month).ToListAsync();
-        return list.Select(MapDto).ToList();
-    }
+	/// <summary>NV xác nhận phiếu lương của mình sau khi QL duyệt.</summary>
+	public async Task<PayrollDto> ConfirmMineAsync(int payrollId, int employeeId)
+	{
+		Payroll payroll = (await _db.Payrolls.Include((Payroll x) => x.Details)
+			.FirstOrDefaultAsync((Payroll x) => x.Id == payrollId))
+			?? throw new KeyNotFoundException();
+		if (payroll.Status is not ("Approved" or "Paid"))
+		{
+			throw new InvalidOperationException("Chỉ xác nhận phiếu khi bảng lương đã được duyệt.");
+		}
+		PayrollDetail detail = payroll.Details.FirstOrDefault((PayrollDetail d) => d.EmployeeId == employeeId)
+			?? throw new InvalidOperationException("Không có dòng lương của bạn trong bảng này.");
+		if (detail.EmployeeConfirmStatus is "Confirmed" or "AutoConfirmed")
+		{
+			return await GetByIdAsync(payrollId);
+		}
+		// Pending = sau duyệt mới; None = bảng duyệt trước khi bật tính năng xác nhận
+		if (detail.EmployeeConfirmStatus is not ("Pending" or "None"))
+		{
+			throw new InvalidOperationException("Phiếu lương chưa mở xác nhận cho bạn.");
+		}
+		detail.EmployeeConfirmStatus = "Confirmed";
+		detail.EmployeeConfirmedAt = DateTime.UtcNow;
+		await _db.SaveChangesAsync();
+		return await GetByIdAsync(payrollId);
+	}
 
-    public async Task<PayrollDto> ApproveAsync(int id, int approvedBy)
-    {
-        var p = await _db.Payrolls.FindAsync(id) ?? throw new KeyNotFoundException();
-        if (p.Status != "Draft") throw new InvalidOperationException("Chỉ có thể duyệt bảng lương ở trạng thái Draft.");
-        p.Status = "Approved";
-        p.ApprovedBy = approvedBy;
-        p.ApprovedAt = DateTime.UtcNow;
-        await _db.SaveChangesAsync();
-        return await GetByIdAsync(id);
-    }
+	/// <summary>Hết hạn xác nhận → đánh dấu đúng (AutoConfirmed).</summary>
+	public async Task<int> AutoConfirmExpiredAsync()
+	{
+		DateTime now = DateTime.UtcNow;
+		List<PayrollDetail> expired = await (
+			from d in _db.PayrollDetails.Include((PayrollDetail x) => x.Payroll)
+			where d.EmployeeConfirmStatus == "Pending"
+				&& d.Payroll.EmployeeConfirmDeadline != null
+				&& d.Payroll.EmployeeConfirmDeadline < now
+				&& (d.Payroll.Status == "Approved" || d.Payroll.Status == "Paid")
+			select d).ToListAsync();
+		if (expired.Count == 0) return 0;
+		foreach (PayrollDetail d in expired)
+		{
+			d.EmployeeConfirmStatus = "AutoConfirmed";
+			d.EmployeeConfirmedAt = now;
+		}
+		await _db.SaveChangesAsync();
+		return expired.Count;
+	}
 
-    public async Task<PayrollDto> MarkPaidAsync(int id, int recordedBy)
-    {
-        var p = await _db.Payrolls
-            .Include(x => x.Details).ThenInclude(d => d.Employee)
-            .FirstOrDefaultAsync(x => x.Id == id)
-            ?? throw new KeyNotFoundException();
+	public async Task<PayrollDto> MarkPaidAsync(int id, int recordedBy)
+	{
+		Payroll payroll = (await _db.Payrolls.Include((Payroll x) => x.Details).ThenInclude((PayrollDetail d) => d.Employee).FirstOrDefaultAsync((Payroll x) => x.Id == id)) ?? throw new KeyNotFoundException();
+		if (payroll.Status != "Approved")
+		{
+			throw new InvalidOperationException("Chỉ có thể đánh dấu đã trả khi bảng lương đã Approved.");
+		}
+		string from = payroll.Status;
+		payroll.Status = "Paid";
+		foreach (PayrollDetail detail in payroll.Details)
+		{
+			_db.Payments.Add(new Payment
+			{
+				PayrollId = payroll.Id,
+				EmployeeId = detail.EmployeeId,
+				Amount = detail.NetSalary,
+				PaymentDate = DateOnly.FromDateTime(DateTime.UtcNow),
+				PaymentMethod = "Transfer",
+				RecordedBy = recordedBy
+			});
+		}
+		await AddAuditAsync(id, recordedBy, "StatusChanged", from, "Paid", $"Đánh dấu đã trả — {payroll.Details.Count} NV.");
+		await _db.SaveChangesAsync();
+		return await GetByIdAsync(id);
+	}
 
-        if (p.Status != "Approved") throw new InvalidOperationException("Chỉ có thể đánh dấu đã trả khi bảng lương đã Approved.");
+	public async Task<PayrollDto> RevertToDraftAsync(int id, int changedBy)
+	{
+		Payroll payroll = (await _db.Payrolls.Include((Payroll x) => x.Payments).FirstOrDefaultAsync((Payroll x) => x.Id == id))
+			?? throw new KeyNotFoundException();
+		if (payroll.Status == "Draft")
+		{
+			throw new InvalidOperationException("Bảng lương đang ở trạng thái Nháp.");
+		}
+		if (payroll.Status is not ("Approved" or "Paid"))
+		{
+			throw new InvalidOperationException($"Không thể thu hồi từ trạng thái {payroll.Status}.");
+		}
+		string from = payroll.Status;
+		if (payroll.Payments.Count > 0)
+		{
+			_db.Payments.RemoveRange(payroll.Payments);
+		}
+		payroll.Status = "Draft";
+		payroll.ApprovedBy = null;
+		payroll.ApprovedAt = null;
+		payroll.EmployeeConfirmDeadline = null;
+		foreach (PayrollDetail detail in await _db.PayrollDetails.Where(d => d.PayrollId == id).ToListAsync())
+		{
+			detail.EmployeeConfirmStatus = "None";
+			detail.EmployeeConfirmedAt = null;
+		}
+		await AddAuditAsync(id, changedBy, "StatusChanged", from, "Draft", "Thu hồi về Nháp.");
+		await _db.SaveChangesAsync();
+		return await GetByIdAsync(id);
+	}
 
-        p.Status = "Paid";
+	public async Task UpdateDetailAsync(int payrollId, int detailId, UpdatePayrollDetailDto dto, int changedBy, bool isAdmin = false)
+	{
+		Payroll p = (await _db.Payrolls.FindAsync(payrollId)) ?? throw new KeyNotFoundException();
+		if (p.Status != "Draft" && !isAdmin)
+		{
+			throw new InvalidOperationException("Chỉ có thể sửa bảng lương ở trạng thái Draft (Admin được phép sửa mọi trạng thái).");
+		}
+		PayrollDetail payrollDetail = (await _db.PayrollDetails.Include(d => d.Employee).FirstOrDefaultAsync(d => d.Id == detailId))
+			?? throw new KeyNotFoundException();
+		if (payrollDetail.PayrollId != payrollId)
+		{
+			throw new InvalidOperationException("Detail không thuộc payroll này.");
+		}
 
-        // Tạo payment records
-        foreach (var detail in p.Details)
-        {
-            _db.Payments.Add(new Payment
-            {
-                PayrollId = p.Id,
-                EmployeeId = detail.EmployeeId,
-                Amount = detail.NetSalary,
-                PaymentDate = DateOnly.FromDateTime(DateTime.UtcNow),
-                PaymentMethod = "Transfer",
-                RecordedBy = recordedBy
-            });
-        }
+		List<string> changes = new List<string>();
+		bool needsReconfirm = false;
+		string empLabel = payrollDetail.Employee != null
+			? $"{payrollDetail.Employee.FullName} ({payrollDetail.Employee.EmployeeCode})"
+			: $"NV#{payrollDetail.EmployeeId}";
 
-        await _db.SaveChangesAsync();
-        return await GetByIdAsync(id);
-    }
+		if (dto.Bonus.HasValue && dto.Bonus.Value != payrollDetail.Bonus)
+		{
+			changes.Add($"thưởng {payrollDetail.Bonus:N0}→{dto.Bonus.Value:N0}");
+			payrollDetail.Bonus = Math.Max(0m, dto.Bonus.Value);
+			needsReconfirm = true;
+		}
+		if (dto.DeliveryAllowance.HasValue)
+		{
+			decimal next = Math.Max(0m, dto.DeliveryAllowance.Value);
+			if (next != payrollDetail.DeliveryAllowance)
+			{
+				changes.Add($"phụ cấp {payrollDetail.DeliveryAllowance:N0}→{next:N0}");
+				payrollDetail.DeliveryAllowance = next;
+				needsReconfirm = true;
+			}
+		}
+		if (dto.Deduction.HasValue)
+		{
+			decimal next = Math.Max(payrollDetail.InsuranceDeduction, dto.Deduction.Value);
+			if (next != payrollDetail.Deduction)
+			{
+				changes.Add($"khấu trừ {payrollDetail.Deduction:N0}→{next:N0}");
+				payrollDetail.Deduction = next;
+				needsReconfirm = true;
+			}
+		}
+		if (dto.Note != null && dto.Note != payrollDetail.Note)
+		{
+			changes.Add("ghi chú");
+			payrollDetail.Note = dto.Note;
+		}
+		if (isAdmin)
+		{
+			if (dto.GrossSalary.HasValue)
+			{
+				decimal next = Math.Max(0m, dto.GrossSalary.Value);
+				if (next != payrollDetail.GrossSalary)
+				{
+					changes.Add($"lương gộp {payrollDetail.GrossSalary:N0}→{next:N0}");
+					payrollDetail.GrossSalary = next;
+					needsReconfirm = true;
+				}
+			}
+			if (dto.WorkedDays.HasValue)
+			{
+				decimal next = Math.Max(0m, dto.WorkedDays.Value);
+				if (next != payrollDetail.WorkedDays)
+				{
+					changes.Add($"công {payrollDetail.WorkedDays:0.##}→{next:0.##}");
+					payrollDetail.WorkedDays = next;
+					needsReconfirm = true;
+				}
+			}
+			if (dto.AttendanceDays.HasValue)
+			{
+				decimal next = Math.Max(0m, dto.AttendanceDays.Value);
+				if (next != payrollDetail.AttendanceDays)
+				{
+					changes.Add($"ngày đi làm {payrollDetail.AttendanceDays:0.##}→{next:0.##}");
+					payrollDetail.AttendanceDays = next;
+					needsReconfirm = true;
+				}
+			}
+			if (dto.WorkedHours.HasValue)
+			{
+				decimal next = Math.Max(0m, dto.WorkedHours.Value);
+				if (next != payrollDetail.WorkedHours)
+				{
+					changes.Add($"giờ {payrollDetail.WorkedHours:0.####}→{next:0.####}");
+					payrollDetail.WorkedHours = next;
+					needsReconfirm = true;
+				}
+			}
+			if (dto.OvertimeHours.HasValue)
+			{
+				decimal next = Math.Max(0m, dto.OvertimeHours.Value);
+				if (next != payrollDetail.OvertimeHours)
+				{
+					changes.Add($"OT {payrollDetail.OvertimeHours:0.##}→{next:0.##}");
+					payrollDetail.OvertimeHours = next;
+					needsReconfirm = true;
+				}
+			}
+			if (dto.BaseSalaryPerHour.HasValue)
+			{
+				decimal next = Math.Max(0m, dto.BaseSalaryPerHour.Value);
+				if (next != payrollDetail.BaseSalaryPerHour)
+				{
+					changes.Add($"mức lương {payrollDetail.BaseSalaryPerHour:N0}→{next:N0}");
+					payrollDetail.BaseSalaryPerHour = next;
+					needsReconfirm = true;
+				}
+			}
+			if (payrollDetail.Employee != null)
+			{
+				if (dto.BankName != null)
+				{
+					string? next = BankText.ToUpperNoAccent(dto.BankName);
+					if (next != BankText.ToUpperNoAccent(payrollDetail.Employee.BankName))
+					{
+						changes.Add($"ngân hàng → {next ?? "—"}");
+						payrollDetail.Employee.BankName = next;
+						needsReconfirm = true;
+					}
+				}
+				if (dto.BankAccountName != null)
+				{
+					string? next = BankText.ToUpperNoAccent(dto.BankAccountName)
+						?? BankText.ToUpperNoAccent(payrollDetail.Employee.FullName);
+					if (next != BankText.ToUpperNoAccent(payrollDetail.Employee.BankAccountName))
+					{
+						changes.Add($"tên TK → {next ?? "—"}");
+						payrollDetail.Employee.BankAccountName = next;
+						needsReconfirm = true;
+					}
+				}
+				if (dto.BankAccountNo != null)
+				{
+					string? next = string.IsNullOrWhiteSpace(dto.BankAccountNo) ? null : dto.BankAccountNo.Trim();
+					if (next != payrollDetail.Employee.BankAccountNo)
+					{
+						changes.Add("số TK");
+						payrollDetail.Employee.BankAccountNo = next;
+						needsReconfirm = true;
+					}
+				}
+			}
+		}
 
-    public async Task UpdateDetailAsync(int payrollId, int detailId, UpdatePayrollDetailDto dto)
-    {
-        var p = await _db.Payrolls.FindAsync(payrollId) ?? throw new KeyNotFoundException();
-        if (p.Status != "Draft") throw new InvalidOperationException("Chỉ có thể sửa bảng lương ở trạng thái Draft.");
+		if (needsReconfirm && p.Status is "Approved" or "Paid")
+		{
+			string prevConfirm = string.IsNullOrWhiteSpace(payrollDetail.EmployeeConfirmStatus)
+				? "None"
+				: payrollDetail.EmployeeConfirmStatus;
+			if (prevConfirm != "Pending")
+			{
+				payrollDetail.EmployeeConfirmStatus = "Pending";
+				payrollDetail.EmployeeConfirmedAt = null;
+				changes.Add($"NV xác nhận lại ({prevConfirm}→Pending)");
+			}
+			DateTime now = DateTime.UtcNow;
+			if (!p.EmployeeConfirmDeadline.HasValue || p.EmployeeConfirmDeadline.Value < now)
+			{
+				p.EmployeeConfirmDeadline = now.AddDays(EmployeeConfirmDays);
+			}
+		}
 
-        var detail = await _db.PayrollDetails.FindAsync(detailId) ?? throw new KeyNotFoundException();
-        if (detail.PayrollId != payrollId) throw new InvalidOperationException("Detail không thuộc payroll này.");
+		List<PayrollDetail> allDetails = await _db.PayrollDetails.Where((PayrollDetail d) => d.PayrollId == payrollId).ToListAsync();
+		p.TotalAmount = allDetails.Sum((PayrollDetail d) => d.GrossSalary + d.Bonus + d.DeliveryAllowance - d.Deduction);
 
-        if (dto.Bonus.HasValue) detail.Bonus = dto.Bonus.Value;
-        if (dto.Deduction.HasValue) detail.Deduction = dto.Deduction.Value;
-        if (dto.Note != null) detail.Note = dto.Note;
+		if (changes.Count > 0)
+		{
+			await AddAuditAsync(payrollId, changedBy, "DetailUpdated", p.Status, p.Status,
+				$"Sửa {empLabel}: {string.Join("; ", changes)}");
+		}
+		await _db.SaveChangesAsync();
+	}
 
-        p.TotalAmount = await _db.PayrollDetails
-            .Where(d => d.PayrollId == payrollId)
-            .SumAsync(d => d.GrossSalary + d.Bonus - d.Deduction);
+	private IQueryable<Payroll> QueryPayrolls(bool includeDetails = true)
+	{
+		IQueryable<Payroll> q = _db.Payrolls
+			.AsNoTracking()
+			.Include((Payroll x) => x.Store)
+			.Include((Payroll x) => x.CreatedByUser)
+			.Include((Payroll x) => x.ApprovedByUser);
+		if (includeDetails)
+		{
+			q = q.Include((Payroll x) => x.Details).ThenInclude((PayrollDetail d) => d.Employee);
+		}
+		return q;
+	}
 
-        await _db.SaveChangesAsync();
-    }
+	private async Task<int> SafeCountLogsAsync(int payrollId)
+	{
+		try
+		{
+			return await _db.PayrollAuditLogs.AsNoTracking().CountAsync(l => l.PayrollId == payrollId);
+		}
+		catch
+		{
+			return 0;
+		}
+	}
 
-    private static PayrollDto MapDto(Payroll p) => new()
-    {
-        Id = p.Id,
-        StoreId = p.StoreId,
-        StoreName = p.Store?.Name ?? "",
-        Month = p.Month,
-        Year = p.Year,
-        Status = p.Status,
-        TotalAmount = p.TotalAmount,
-        CreatedAt = p.CreatedAt.ToString("yyyy-MM-dd HH:mm"),
-        ApprovedAt = p.ApprovedAt?.ToString("yyyy-MM-dd HH:mm"),
-        Details = p.Details.Select(d => new PayrollDetailDto
-        {
-            Id = d.Id,
-            EmployeeId = d.EmployeeId,
-            EmployeeName = d.Employee?.FullName ?? "",
-            EmployeeCode = d.Employee?.EmployeeCode ?? "",
-            BankAccountNo = d.Employee?.BankAccountNo,
-            BankName = d.Employee?.BankName,
-            BankAccountName = d.Employee?.BankAccountName,
-            WorkedDays = d.WorkedDays,
-            WorkedHours = d.WorkedHours,
-            OvertimeHours = d.OvertimeHours,
-            BaseSalaryPerHour = d.BaseSalaryPerHour,
-            Coefficient = d.Coefficient,
-            GrossSalary = d.GrossSalary,
-            Bonus = d.Bonus,
-            Deduction = d.Deduction,
-            NetSalary = d.NetSalary,
-            Note = d.Note
-        }).ToList()
-    };
+	private async Task<Dictionary<int, int>> SafeLogCountsAsync(List<int> ids)
+	{
+		if (ids.Count == 0) return new Dictionary<int, int>();
+		try
+		{
+			return (await _db.PayrollAuditLogs.AsNoTracking()
+				.Where(l => ids.Contains(l.PayrollId))
+				.GroupBy(l => l.PayrollId)
+				.Select(g => new { PayrollId = g.Key, Cnt = g.Count() })
+				.ToListAsync())
+				.ToDictionary(x => x.PayrollId, x => x.Cnt);
+		}
+		catch
+		{
+			return new Dictionary<int, int>();
+		}
+	}
+
+	private async Task AddAuditAsync(int payrollId, int changedBy, string action, string? fromStatus, string? toStatus, string? message)
+	{
+		try
+		{
+			_db.PayrollAuditLogs.Add(new PayrollAuditLog
+			{
+				PayrollId = payrollId,
+				Action = action,
+				FromStatus = fromStatus,
+				ToStatus = toStatus,
+				Message = message,
+				ChangedBy = changedBy,
+				CreatedAt = DateTime.UtcNow,
+			});
+		}
+		catch
+		{
+			// Bảng audit chưa có — bỏ qua, không chặn nghiệp vụ.
+		}
+		await Task.CompletedTask;
+	}
+
+	/// <summary>Chi tiết từng ngày làm trong kỳ lương (vào/ra, giờ, công, tiền ước tính).</summary>
+	public async Task<PayrollDailyBreakdownDto> GetDailyBreakdownAsync(int payrollId, int detailId)
+	{
+		Payroll payroll = (await _db.Payrolls.Include(p => p.Store).AsNoTracking()
+			.FirstOrDefaultAsync(p => p.Id == payrollId)) ?? throw new KeyNotFoundException("Không tìm thấy bảng lương.");
+		PayrollDetail detail = (await _db.PayrollDetails.Include(d => d.Employee).AsNoTracking()
+			.FirstOrDefaultAsync(d => d.Id == detailId && d.PayrollId == payrollId))
+			?? throw new KeyNotFoundException("Không tìm thấy dòng lương.");
+
+		DateOnly dateFrom = new DateOnly(payroll.Year, payroll.Month, 1);
+		DateOnly dateTo = dateFrom.AddMonths(1).AddDays(-1);
+		decimal hoursPerCong = payroll.Store?.StandardWorkHoursPerDay > 0m
+			? payroll.Store.StandardWorkHoursPerDay
+			: 8m;
+		string salaryType = string.IsNullOrWhiteSpace(detail.SalaryType) ? "Hourly" : detail.SalaryType;
+		decimal rate = detail.BaseSalaryPerHour;
+		decimal coef = detail.Coefficient > 0m ? detail.Coefficient : 1m;
+
+		Dictionary<DateOnly, (decimal Multiplier, string Name)> holidayMap = (await _db.Holidays
+			.Where((Holiday h) => h.IsActive && h.Date >= dateFrom && h.Date <= dateTo)
+			.ToListAsync())
+			.GroupBy(h => h.Date)
+			.ToDictionary(g => g.Key, g =>
+			{
+				Holiday h = g.First();
+				return (h.Multiplier, string.IsNullOrWhiteSpace(h.Name) ? "Ngày lễ" : h.Name);
+			});
+
+		List<Attendance> rows = await _db.Attendances.AsNoTracking()
+			.Where(a =>
+				a.EmployeeId == detail.EmployeeId
+				&& a.StoreId == payroll.StoreId
+				&& a.WorkDate >= dateFrom
+				&& a.WorkDate <= dateTo
+				&& a.Status == "Worked"
+				&& a.ReviewStatus == "Confirmed"
+				&& a.CheckOut != null)
+			.OrderBy(a => a.WorkDate)
+			.ThenBy(a => a.CheckIn)
+			.ToListAsync();
+
+		List<PayrollDailyRowDto> days = new();
+		decimal totalHours = 0m;
+		decimal totalCong = 0m;
+		decimal totalPay = 0m;
+		decimal monthlyPay = rate * coef;
+		decimal dailyMonthlyRate = monthlyPay / 26m;
+
+		foreach (Attendance a in rows)
+		{
+			decimal h = a.WorkedHours;
+			decimal cong = h <= 0m ? 0m : Math.Min(1m, Math.Round(h / hoursPerCong, 4, MidpointRounding.AwayFromZero));
+			holidayMap.TryGetValue(a.WorkDate, out var hol);
+			decimal mult = hol.Multiplier > 0m ? hol.Multiplier : 1m;
+			decimal pay;
+			if (string.Equals(salaryType, "Monthly", StringComparison.OrdinalIgnoreCase))
+			{
+				pay = Math.Round(dailyMonthlyRate * cong, 0, MidpointRounding.AwayFromZero);
+				if (mult > 1m)
+				{
+					pay += Math.Round(dailyMonthlyRate * (mult - 1m), 0, MidpointRounding.AwayFromZero);
+				}
+			}
+			else
+			{
+				pay = Math.Round(h * rate * coef * mult, 0, MidpointRounding.AwayFromZero);
+			}
+
+			totalHours += h;
+			totalCong += cong;
+			totalPay += pay;
+
+			days.Add(new PayrollDailyRowDto
+			{
+				WorkDate = a.WorkDate.ToString("yyyy-MM-dd"),
+				CheckIn = a.CheckIn.ToString("HH:mm"),
+				CheckOut = a.CheckOut?.ToString("HH:mm") ?? "—",
+				Hours = h,
+				Cong = Math.Round(cong, 2, MidpointRounding.AwayFromZero),
+				Pay = pay,
+				HolidayName = mult > 1m ? hol.Name : null,
+				HolidayMultiplier = mult > 1m ? mult : null,
+				Note = a.Note,
+			});
+		}
+
+		return new PayrollDailyBreakdownDto
+		{
+			EmployeeId = detail.EmployeeId,
+			EmployeeName = detail.Employee?.FullName ?? "",
+			EmployeeCode = detail.Employee?.EmployeeCode ?? "",
+			Month = payroll.Month,
+			Year = payroll.Year,
+			SalaryType = salaryType,
+			BaseSalaryPerHour = rate,
+			Coefficient = coef,
+			HoursPerCong = hoursPerCong,
+			Days = days,
+			TotalHours = totalHours,
+			TotalCong = Math.Round(totalCong, 2, MidpointRounding.AwayFromZero),
+			TotalPay = totalPay,
+		};
+	}
+
+	private static string UserDisplay(User? u)
+	{
+		if (u == null) return "";
+		return u.Username ?? $"User#{u.Id}";
+	}
+
+	private static PayrollAuditLogDto MapLogDto(PayrollAuditLog l)
+	{
+		return new PayrollAuditLogDto
+		{
+			Id = l.Id,
+			Action = l.Action,
+			FromStatus = l.FromStatus,
+			ToStatus = l.ToStatus,
+			Message = l.Message,
+			ChangedByName = UserDisplay(l.ChangedByUser),
+			CreatedAt = l.CreatedAt.ToString("yyyy-MM-dd HH:mm"),
+		};
+	}
+
+	private static PayrollDto MapDto(Payroll p, int auditLogCount = 0)
+	{
+		return new PayrollDto
+		{
+			Id = p.Id,
+			StoreId = p.StoreId,
+			StoreName = (p.Store?.Name ?? ""),
+			Month = p.Month,
+			Year = p.Year,
+			Status = p.Status,
+			TotalAmount = p.TotalAmount,
+			TotalWorkedHours = (p.Details != null && p.Details.Count > 0) ? p.Details.Sum(d => d.WorkedHours) : 0m,
+			TotalWorkedDays = (p.Details != null && p.Details.Count > 0) ? p.Details.Sum(d => d.WorkedDays) : 0m,
+			EmployeeCount = p.Details?.Count ?? 0,
+			ConfirmedEmployeeCount = p.Details?.Count(d => d.EmployeeConfirmStatus is "Confirmed" or "AutoConfirmed") ?? 0,
+			PendingConfirmCount = p.Details?.Count(d => d.EmployeeConfirmStatus == "Pending") ?? 0,
+			CreatedAt = p.CreatedAt.ToString("yyyy-MM-dd HH:mm"),
+			CreatedByName = UserDisplay(p.CreatedByUser),
+			ApprovedAt = p.ApprovedAt?.ToString("yyyy-MM-dd HH:mm"),
+			ApprovedByName = UserDisplay(p.ApprovedByUser),
+			EmployeeConfirmDeadline = p.EmployeeConfirmDeadline?.ToString("yyyy-MM-dd HH:mm"),
+			AuditLogCount = auditLogCount,
+			Details = (p.Details ?? Array.Empty<PayrollDetail>()).Select((PayrollDetail d) => new PayrollDetailDto
+			{
+				Id = d.Id,
+				EmployeeId = d.EmployeeId,
+				EmployeeName = (d.Employee?.FullName ?? ""),
+				EmployeeCode = (d.Employee?.EmployeeCode ?? ""),
+				BankAccountNo = d.Employee?.BankAccountNo,
+				BankName = BankText.ToUpperNoAccent(d.Employee?.BankName),
+				BankAccountName = BankText.ToUpperNoAccent(d.Employee?.BankAccountName) ?? BankText.ToUpperNoAccent(d.Employee?.FullName),
+				WorkedDays = d.WorkedDays,
+				AttendanceDays = d.AttendanceDays,
+				WorkedHours = d.WorkedHours,
+				OvertimeHours = d.OvertimeHours,
+				BaseSalaryPerHour = d.BaseSalaryPerHour,
+				SalaryType = string.IsNullOrWhiteSpace(d.SalaryType) ? "Hourly" : d.SalaryType,
+				Coefficient = d.Coefficient,
+				GrossSalary = d.GrossSalary,
+				Bonus = d.Bonus,
+				DeliveryAllowance = d.DeliveryAllowance,
+				InsuranceDeduction = d.InsuranceDeduction,
+				Deduction = d.Deduction,
+				NetSalary = d.NetSalary,
+				Note = d.Note,
+				EmployeeConfirmStatus = string.IsNullOrWhiteSpace(d.EmployeeConfirmStatus) ? "None" : d.EmployeeConfirmStatus,
+				EmployeeConfirmedAt = d.EmployeeConfirmedAt?.ToString("yyyy-MM-dd HH:mm"),
+			}).ToList()
+		};
+	}
 }

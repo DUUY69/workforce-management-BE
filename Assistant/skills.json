@@ -1,0 +1,2098 @@
+{
+  "version": "1.0.0",
+  "description": "Trợ lý chấm công — skill catalog",
+  "stats": {
+    "total": 69,
+    "p0": 12,
+    "implemented": 69,
+    "examples": 250
+  },
+  "skills": [
+    {
+      "id": "shift_regs_list",
+      "name": "Danh sách đăng ký ca",
+      "description": "Shift registrations.",
+      "system": "chamcong",
+      "roles": [
+        "Admin",
+        "Manager",
+        "Employee"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        },
+        "employee": {
+          "type": "employeeRef",
+          "optional": true,
+          "description": "Nhân viên"
+        },
+        "status": {
+          "type": "string",
+          "optional": true,
+          "description": "Trạng thái"
+        },
+        "period": {
+          "type": "period",
+          "optional": true,
+          "default": "this_week",
+          "description": "Khoảng: today/this_week/this_month/custom"
+        }
+      },
+      "examples": [
+        "ca tuần này Q7",
+        "đăng ký ca"
+      ],
+      "handler": "shift_regs_list",
+      "actionUrl": "/dashboard/shift-registrations",
+      "api": "GET /api/assistant/skills/shift_regs_list"
+    },
+    {
+      "id": "shift_regs_pending_approval",
+      "name": "Ca chờ duyệt",
+      "description": "Status Pending.",
+      "system": "chamcong",
+      "roles": [
+        "Admin",
+        "Manager"
+      ],
+      "type": "query",
+      "priority": "P0",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        },
+        "date": {
+          "type": "date",
+          "optional": true,
+          "default": "today",
+          "description": "Ngày (hôm nay/hôm qua/yyyy-mm-dd)"
+        }
+      },
+      "examples": [
+        "ca cho duyet",
+        "ca chờ duyệt",
+        "ca nào chờ duyệt",
+        "chờ duyệt ca",
+        "bao nhieu ca pending",
+        "duyet ca"
+      ],
+      "handler": "shift_regs_pending_approval",
+      "actionUrl": "/dashboard/shift-registrations",
+      "api": "GET /api/assistant/skills/shift_regs_pending_approval"
+    },
+    {
+      "id": "shift_regs_approved_today",
+      "name": "Ca duyệt hôm nay",
+      "description": "Approved today.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        },
+        "date": {
+          "type": "date",
+          "optional": true,
+          "default": "today",
+          "description": "Ngày (hôm nay/hôm qua/yyyy-mm-dd)"
+        }
+      },
+      "examples": [
+        "hôm nay Q7 mấy ca duyệt"
+      ],
+      "handler": "shift_regs_approved_today",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/shift_regs_approved_today"
+    },
+    {
+      "id": "shift_regs_by_employee",
+      "name": "Lịch 1 NV",
+      "description": "Theo employee.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "employee": {
+          "type": "employeeRef",
+          "optional": false,
+          "description": "NV (bắt buộc)"
+        },
+        "period": {
+          "type": "period",
+          "optional": true,
+          "default": "this_week",
+          "description": "Khoảng: today/this_week/this_month/custom"
+        }
+      },
+      "examples": [
+        "oanh.nhk tuần này",
+        "lịch ca nv001",
+        "lich ca tuan nay",
+        "oanh tuan nay",
+        "nv nay lam ca nao"
+      ],
+      "handler": "shift_regs_by_employee",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/shift_regs_by_employee"
+    },
+    {
+      "id": "shift_regs_by_store_day",
+      "name": "Ca CH 1 ngày",
+      "description": "Grid 1 ngày.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": false,
+          "description": "Cửa hàng (bắt buộc)"
+        },
+        "date": {
+          "type": "date",
+          "optional": false,
+          "description": "Ngày"
+        }
+      },
+      "examples": [
+        "Q7 ngày 9/6 ai làm",
+        "ca ngày mai Q1",
+        "hom nay ai lam",
+        "ai lam ca hom nay",
+        "q7 hom nay"
+      ],
+      "handler": "shift_regs_by_store_day",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/shift_regs_by_store_day"
+    },
+    {
+      "id": "shift_staffing_summary",
+      "name": "Nhân sự X/Y",
+      "description": "staffing-summary API.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P0",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        },
+        "date": {
+          "type": "date",
+          "optional": true,
+          "default": "today",
+          "description": "Ngày (hôm nay/hôm qua/yyyy-mm-dd)"
+        }
+      },
+      "examples": [
+        "Q7 9/6 đủ người chưa",
+        "3/5 NV ca",
+        "du nhan su chua",
+        "may nguoi ca hom nay",
+        "nhan su ca"
+      ],
+      "handler": "shift_staffing_summary",
+      "actionUrl": null,
+      "api": "GET /api/shift-registrations/staffing-summary"
+    },
+    {
+      "id": "shift_staffing_understaffed",
+      "name": "Thiếu nhân sự ca",
+      "description": "Approved < required.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P0",
+      "parameters": {
+        "date": {
+          "type": "date",
+          "optional": true,
+          "default": "today",
+          "description": "Ngày (hôm nay/hôm qua/yyyy-mm-dd)"
+        },
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        }
+      },
+      "examples": [
+        "CH nào thiếu ca",
+        "thiếu nhân sự",
+        "thieu nhan su",
+        "ch thieu ca",
+        "chua du nguoi"
+      ],
+      "handler": "shift_staffing_understaffed",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/shift_staffing_understaffed"
+    },
+    {
+      "id": "shift_staffing_overstaffed",
+      "name": "Dư nhân sự ca",
+      "description": "> required.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "date": {
+          "type": "date",
+          "optional": true,
+          "default": "today",
+          "description": "Ngày (hôm nay/hôm qua/yyyy-mm-dd)"
+        },
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        }
+      },
+      "examples": [
+        "Q7 dư người",
+        "quá 5 NV",
+        "du nhan su",
+        "thua nguoi ca"
+      ],
+      "handler": "shift_staffing_overstaffed",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/shift_staffing_overstaffed"
+    },
+    {
+      "id": "shift_regs_rejected",
+      "name": "Ca từ chối",
+      "description": "Rejected shifts.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        },
+        "period": {
+          "type": "period",
+          "optional": true,
+          "default": "this_week",
+          "description": "Khoảng: today/this_week/this_month/custom"
+        }
+      },
+      "examples": [
+        "ca từ chối",
+        "ca tu choi",
+        "ca bi huy"
+      ],
+      "handler": "shift_regs_rejected",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/shift_regs_rejected"
+    },
+    {
+      "id": "shift_my_today",
+      "name": "Ca hôm nay của tôi",
+      "description": "Employee self.",
+      "system": "chamcong",
+      "roles": [
+        "Employee"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {},
+      "examples": [
+        "ca hôm nay của em",
+        "hôm nay em làm ca nào",
+        "ca hom nay cua em",
+        "hom nay em lam gi"
+      ],
+      "handler": "shift_my_today",
+      "actionUrl": "/dashboard/home",
+      "api": "GET /api/assistant/skills/shift_my_today"
+    },
+    {
+      "id": "shift_my_week",
+      "name": "Lịch tuần của tôi",
+      "description": "Employee week.",
+      "system": "chamcong",
+      "roles": [
+        "Employee"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "period": {
+          "type": "period",
+          "optional": true,
+          "default": "this_week",
+          "description": "Khoảng: today/this_week/this_month/custom"
+        }
+      },
+      "examples": [
+        "lịch tuần này của em",
+        "lich tuan nay",
+        "tuan nay em lam ca nao"
+      ],
+      "handler": "shift_my_week",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/shift_my_week"
+    },
+    {
+      "id": "shift_registration_horizon",
+      "name": "Đăng ký ca trong bao ngày",
+      "description": "RegistrationHorizonDays.",
+      "system": "chamcong",
+      "roles": [
+        "Employee"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {},
+      "examples": [
+        "đăng ký ca được mấy ngày"
+      ],
+      "handler": "shift_registration_horizon",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/shift_registration_horizon"
+    },
+    {
+      "id": "shift_blocks_merged_display",
+      "name": "Giải thích block ca gộp",
+      "description": "Merged shift display FAQ.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "meta",
+      "priority": "P1",
+      "parameters": {
+        "employee": {
+          "type": "employeeRef",
+          "optional": true,
+          "description": "Nhân viên"
+        },
+        "date": {
+          "type": "date",
+          "optional": true,
+          "default": "today",
+          "description": "Ngày (hôm nay/hôm qua/yyyy-mm-dd)"
+        }
+      },
+      "examples": [
+        "sao app chỉ hiện 1 giờ",
+        "block ca gộp"
+      ],
+      "handler": "shift_blocks_merged_display",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/shift_blocks_merged_display"
+    },
+    {
+      "id": "shift_manager_assigned_stores",
+      "name": "QL được gán CH nào",
+      "description": "assigned stores.",
+      "system": "chamcong",
+      "roles": [
+        "Manager",
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "employee": {
+          "type": "employeeRef",
+          "optional": true,
+          "description": "Nhân viên"
+        }
+      },
+      "examples": [
+        "manager1 quản CH nào"
+      ],
+      "handler": "shift_manager_assigned_stores",
+      "actionUrl": null,
+      "api": "GET /api/stores/assigned"
+    },
+    {
+      "id": "shift_auto_schedule_hint",
+      "name": "Tự xếp lịch tuần",
+      "description": "Link/feature hint.",
+      "system": "chamcong",
+      "roles": [
+        "Manager"
+      ],
+      "type": "action",
+      "priority": "P1",
+      "parameters": {},
+      "examples": [
+        "tự xếp lịch",
+        "auto schedule"
+      ],
+      "handler": "shift_auto_schedule_hint",
+      "actionUrl": "/dashboard/shift-registrations",
+      "api": "GET /api/assistant/skills/shift_auto_schedule_hint"
+    },
+    {
+      "id": "shift_alert_proactive",
+      "name": "Cảnh báo ca (push)",
+      "description": "Thiếu ca / chờ duyệt.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "alert",
+      "priority": "P0",
+      "parameters": {
+        "date": {
+          "type": "date",
+          "optional": true,
+          "default": "today",
+          "description": "Ngày (hôm nay/hôm qua/yyyy-mm-dd)"
+        }
+      },
+      "examples": [
+        "canh bao ca",
+        "co van de ca khong",
+        "ca can chu y"
+      ],
+      "handler": "shift_alert_proactive",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/shift_alert_proactive"
+    },
+    {
+      "id": "attendance_list",
+      "name": "Danh sách chấm công",
+      "description": "Attendance records.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        },
+        "employee": {
+          "type": "employeeRef",
+          "optional": true,
+          "description": "Nhân viên"
+        },
+        "period": {
+          "type": "period",
+          "optional": true,
+          "default": "this_week",
+          "description": "Khoảng: today/this_week/this_month/custom"
+        }
+      },
+      "examples": [
+        "chấm công tháng 6",
+        "bản ghi chấm công Q7"
+      ],
+      "handler": "attendance_list",
+      "actionUrl": "/dashboard/attendance",
+      "api": "GET /api/assistant/skills/attendance_list"
+    },
+    {
+      "id": "attendance_my_today",
+      "name": "Chấm công hôm nay (tôi)",
+      "description": "my-today API.",
+      "system": "chamcong",
+      "roles": [
+        "Employee"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {},
+      "examples": [
+        "hôm nay em chấm chưa",
+        "hom nay em cham chua",
+        "da cham chua",
+        "cham cong hom nay"
+      ],
+      "handler": "attendance_my_today",
+      "actionUrl": null,
+      "api": "GET /api/attendance/my-today"
+    },
+    {
+      "id": "attendance_day_board",
+      "name": "Bảng cuối ngày CH",
+      "description": "Day board.",
+      "system": "chamcong",
+      "roles": [
+        "Admin",
+        "Manager"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": false,
+          "description": "Cửa hàng (bắt buộc)"
+        },
+        "date": {
+          "type": "date",
+          "optional": false,
+          "description": "Ngày"
+        }
+      },
+      "examples": [
+        "Q7 hôm nay ai chấm",
+        "bảng chấm công ngày"
+      ],
+      "handler": "attendance_day_board",
+      "actionUrl": "/dashboard/attendance",
+      "api": "GET /api/assistant/skills/attendance_day_board"
+    },
+    {
+      "id": "attendance_missing_checkin",
+      "name": "Chưa check-in",
+      "description": "Ca duyệt, quá giờ, chưa vào.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P0",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        },
+        "date": {
+          "type": "date",
+          "optional": true,
+          "default": "today",
+          "description": "Ngày (hôm nay/hôm qua/yyyy-mm-dd)"
+        }
+      },
+      "examples": [
+        "ai chưa vào ca",
+        "chưa check-in hôm nay",
+        "chua check in",
+        "chua vao ca",
+        "ai chua check"
+      ],
+      "handler": "attendance_missing_checkin",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/attendance_missing_checkin"
+    },
+    {
+      "id": "attendance_missing_checkout",
+      "name": "Quên checkout",
+      "description": "Open past end.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P0",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        },
+        "date": {
+          "type": "date",
+          "optional": true,
+          "default": "today",
+          "description": "Ngày (hôm nay/hôm qua/yyyy-mm-dd)"
+        }
+      },
+      "examples": [
+        "ai quên tan ca",
+        "chưa checkout",
+        "chua checkout",
+        "quen tan ca",
+        "chua ra ca"
+      ],
+      "handler": "attendance_missing_checkout",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/attendance_missing_checkout"
+    },
+    {
+      "id": "attendance_late_arrival",
+      "name": "Đi trễ",
+      "description": "Late check-in.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        },
+        "date": {
+          "type": "date",
+          "optional": true,
+          "default": "today",
+          "description": "Ngày (hôm nay/hôm qua/yyyy-mm-dd)"
+        }
+      },
+      "examples": [
+        "ai trễ hôm nay",
+        "đi trễ",
+        "ai tre",
+        "di tre hom nay",
+        "tre hom nay"
+      ],
+      "handler": "attendance_late_arrival",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/attendance_late_arrival"
+    },
+    {
+      "id": "attendance_early_leave",
+      "name": "Tan sớm",
+      "description": "Early checkout.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        },
+        "date": {
+          "type": "date",
+          "optional": true,
+          "default": "today",
+          "description": "Ngày (hôm nay/hôm qua/yyyy-mm-dd)"
+        }
+      },
+      "examples": [
+        "ai về sớm",
+        "tan som",
+        "ve som"
+      ],
+      "handler": "attendance_early_leave",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/attendance_early_leave"
+    },
+    {
+      "id": "attendance_absent_confirmed",
+      "name": "Vắng đã xác nhận",
+      "description": "Absent confirmed.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        },
+        "date": {
+          "type": "date",
+          "optional": true,
+          "default": "today",
+          "description": "Ngày (hôm nay/hôm qua/yyyy-mm-dd)"
+        }
+      },
+      "examples": [
+        "ai nghỉ hôm nay",
+        "vắng ca",
+        "ai vang",
+        "vang hom nay",
+        "nv vang"
+      ],
+      "handler": "attendance_absent_confirmed",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/attendance_absent_confirmed"
+    },
+    {
+      "id": "attendance_pending_review",
+      "name": "Chờ QL xác nhận giờ",
+      "description": "PendingReview.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P0",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        },
+        "date": {
+          "type": "date",
+          "optional": true,
+          "default": "today",
+          "description": "Ngày (hôm nay/hôm qua/yyyy-mm-dd)"
+        }
+      },
+      "examples": [
+        "chờ xác nhận chấm công",
+        "cham cong cho duyet gio",
+        "cho xac nhan cham cong",
+        "chua duyet gio"
+      ],
+      "handler": "attendance_pending_review",
+      "actionUrl": "/dashboard/attendance",
+      "api": "GET /api/assistant/skills/attendance_pending_review"
+    },
+    {
+      "id": "attendance_flagged_records",
+      "name": "Ca bị cờ",
+      "description": "FlaggedForReview.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P0",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        },
+        "period": {
+          "type": "period",
+          "optional": true,
+          "default": "this_week",
+          "description": "Khoảng: today/this_week/this_month/custom"
+        }
+      },
+      "examples": [
+        "ca bị cờ",
+        "cảnh báo sửa giờ",
+        "ca bi co",
+        "canh bao sua gio",
+        "ban ghi bi co"
+      ],
+      "handler": "attendance_flagged_records",
+      "actionUrl": "/dashboard/attendance?flaggedOnly=1",
+      "api": "GET /api/assistant/skills/attendance_flagged_records"
+    },
+    {
+      "id": "attendance_store_alerts_month",
+      "name": "Cảnh báo CH theo tháng",
+      "description": "store-alerts API.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P0",
+      "parameters": {
+        "year": {
+          "type": "integer",
+          "optional": true,
+          "description": "Năm"
+        },
+        "month": {
+          "type": "integer",
+          "optional": true,
+          "description": "Tháng 1-12"
+        }
+      },
+      "examples": [
+        "CH nào cần kiểm tra chấm công tháng 6"
+      ],
+      "handler": "attendance_store_alerts_month",
+      "actionUrl": null,
+      "api": "GET /api/attendance/store-alerts"
+    },
+    {
+      "id": "attendance_store_alert_level",
+      "name": "Mức cảnh báo 1 CH",
+      "description": "problem/warning/ok.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": false,
+          "description": "Cửa hàng (bắt buộc)"
+        },
+        "year": {
+          "type": "integer",
+          "optional": true,
+          "description": "Năm"
+        },
+        "month": {
+          "type": "integer",
+          "optional": true,
+          "description": "Tháng 1-12"
+        }
+      },
+      "examples": [
+        "Q7 tháng 6 ổn không chấm công",
+        "q7 thang nay on khong",
+        "muc canh bao ch",
+        "ch cham cong the nao"
+      ],
+      "handler": "attendance_store_alert_level",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/attendance_store_alert_level"
+    },
+    {
+      "id": "attendance_edit_count_high",
+      "name": "CH sửa giờ nhiều",
+      "description": "TotalEditCount cao.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "period": {
+          "type": "period",
+          "optional": true,
+          "default": "this_week",
+          "description": "Khoảng: today/this_week/this_month/custom"
+        }
+      },
+      "examples": [
+        "CH hay sửa giờ",
+        "ch sua gio nhieu",
+        "sua gio bat thuong",
+        "ai sua gio nhieu"
+      ],
+      "handler": "attendance_edit_count_high",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/attendance_edit_count_high"
+    },
+    {
+      "id": "attendance_hours_worked",
+      "name": "Tổng giờ đã chấm",
+      "description": "Confirmed hours.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "employee": {
+          "type": "employeeRef",
+          "optional": true,
+          "description": "Nhân viên"
+        },
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        },
+        "period": {
+          "type": "period",
+          "optional": true,
+          "default": "this_week",
+          "description": "Khoảng: today/this_week/this_month/custom"
+        }
+      },
+      "examples": [
+        "oanh tháng 6 bao nhiêu giờ",
+        "giờ công Q7",
+        "tong gio cong",
+        "bao nhieu gio",
+        "gio da cham"
+      ],
+      "handler": "attendance_hours_worked",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/attendance_hours_worked"
+    },
+    {
+      "id": "attendance_open_review",
+      "name": "Mở duyệt giờ",
+      "description": "Link attendance.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "action",
+      "priority": "P1",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        },
+        "date": {
+          "type": "date",
+          "optional": true,
+          "default": "today",
+          "description": "Ngày (hôm nay/hôm qua/yyyy-mm-dd)"
+        }
+      },
+      "examples": [
+        "mở chấm công Q7",
+        "duyệt giờ"
+      ],
+      "handler": "attendance_open_review",
+      "actionUrl": "/dashboard/attendance",
+      "api": "GET /api/assistant/skills/attendance_open_review"
+    },
+    {
+      "id": "attendance_manual_entry_hint",
+      "name": "Chấm hộ",
+      "description": "Manager manual entry.",
+      "system": "chamcong",
+      "roles": [
+        "Manager"
+      ],
+      "type": "action",
+      "priority": "P1",
+      "parameters": {},
+      "examples": [
+        "chấm hộ",
+        "chấm công thay"
+      ],
+      "handler": "attendance_manual_entry_hint",
+      "actionUrl": "/dashboard/attendance",
+      "api": "GET /api/assistant/skills/attendance_manual_entry_hint"
+    },
+    {
+      "id": "attendance_compare_scheduled_vs_actual",
+      "name": "Ca đăng ký vs giờ thực",
+      "description": "Compare shift vs punch.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": false,
+          "description": "Cửa hàng (bắt buộc)"
+        },
+        "date": {
+          "type": "date",
+          "optional": false,
+          "description": "Ngày"
+        }
+      },
+      "examples": [
+        "giờ thực lệch ca không",
+        "ca dang ky vs thuc te",
+        "lech gio",
+        "khong dung ca"
+      ],
+      "handler": "attendance_compare_scheduled_vs_actual",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/attendance_compare_scheduled_vs_actual"
+    },
+    {
+      "id": "attendance_alert_proactive",
+      "name": "Cảnh báo chấm công (push)",
+      "description": "Missing in/out, flagged.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "alert",
+      "priority": "P0",
+      "parameters": {
+        "date": {
+          "type": "date",
+          "optional": true,
+          "default": "today",
+          "description": "Ngày (hôm nay/hôm qua/yyyy-mm-dd)"
+        }
+      },
+      "examples": [
+        "canh bao cham cong",
+        "cham cong can chu y",
+        "co van de cham cong"
+      ],
+      "handler": "attendance_alert_proactive",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/attendance_alert_proactive"
+    },
+    {
+      "id": "payroll_list_by_store",
+      "name": "Bảng lương CH",
+      "description": "Payroll by store/month.",
+      "system": "chamcong",
+      "roles": [
+        "Admin",
+        "Manager"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": false,
+          "description": "Cửa hàng (bắt buộc)"
+        },
+        "month": {
+          "type": "integer",
+          "optional": true,
+          "description": "Tháng 1-12"
+        },
+        "year": {
+          "type": "integer",
+          "optional": true,
+          "description": "Năm"
+        }
+      },
+      "examples": [
+        "lương Q7 tháng 6",
+        "bảng lương",
+        "bang luong cua hang",
+        "luong ch"
+      ],
+      "handler": "payroll_list_by_store",
+      "actionUrl": "/dashboard/payroll",
+      "api": "GET /api/assistant/skills/payroll_list_by_store"
+    },
+    {
+      "id": "payroll_detail_employee",
+      "name": "Phiếu lương NV",
+      "description": "One employee slip.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "employee": {
+          "type": "employeeRef",
+          "optional": false,
+          "description": "NV (bắt buộc)"
+        },
+        "month": {
+          "type": "integer",
+          "optional": true,
+          "description": "Tháng 1-12"
+        },
+        "year": {
+          "type": "integer",
+          "optional": true,
+          "description": "Năm"
+        },
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        }
+      },
+      "examples": [
+        "lương oanh tháng 6",
+        "phieu luong",
+        "luong thang nay"
+      ],
+      "handler": "payroll_detail_employee",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/payroll_detail_employee"
+    },
+    {
+      "id": "payroll_my_history",
+      "name": "Lịch sử lương tôi",
+      "description": "Employee my payroll.",
+      "system": "chamcong",
+      "roles": [
+        "Employee"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {},
+      "examples": [
+        "lương của em",
+        "lịch sử lương",
+        "luong cua em",
+        "luong thang truoc"
+      ],
+      "handler": "payroll_my_history",
+      "actionUrl": null,
+      "api": "GET /api/payrolls/my"
+    },
+    {
+      "id": "payroll_status",
+      "name": "TT bảng lương",
+      "description": "Draft/Approved/Paid.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": false,
+          "description": "Cửa hàng (bắt buộc)"
+        },
+        "month": {
+          "type": "integer",
+          "optional": true,
+          "description": "Tháng 1-12"
+        },
+        "year": {
+          "type": "integer",
+          "optional": true,
+          "description": "Năm"
+        }
+      },
+      "examples": [
+        "Q7 tính lương chưa",
+        "bảng lương duyệt chưa"
+      ],
+      "handler": "payroll_status",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/payroll_status"
+    },
+    {
+      "id": "payroll_deduction_insurance",
+      "name": "Trừ BH trên phiếu",
+      "description": "Insurance deduction.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "employee": {
+          "type": "employeeRef",
+          "optional": true,
+          "description": "Nhân viên"
+        },
+        "period": {
+          "type": "period",
+          "optional": true,
+          "default": "this_week",
+          "description": "Khoảng: today/this_week/this_month/custom"
+        }
+      },
+      "examples": [
+        "trừ BH bao nhiêu",
+        "khấu trừ bảo hiểm",
+        "tru bao hiem",
+        "khau tru bh"
+      ],
+      "handler": "payroll_deduction_insurance",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/payroll_deduction_insurance"
+    },
+    {
+      "id": "payroll_estimated_month",
+      "name": "Lương dự kiến tháng",
+      "description": "Hours × grade.",
+      "system": "chamcong",
+      "roles": [
+        "Employee"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {},
+      "examples": [
+        "lương dự kiến tháng này",
+        "luong du kien",
+        "thang nay duoc bao nhieu"
+      ],
+      "handler": "payroll_estimated_month",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/payroll_estimated_month"
+    },
+    {
+      "id": "payroll_hours_basis",
+      "name": "Giờ tính lương theo CH",
+      "description": "Store worked not primary.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "employee": {
+          "type": "employeeRef",
+          "optional": false,
+          "description": "NV (bắt buộc)"
+        },
+        "store": {
+          "type": "storeRef",
+          "optional": false,
+          "description": "Cửa hàng (bắt buộc)"
+        },
+        "period": {
+          "type": "period",
+          "optional": true,
+          "default": "this_week",
+          "description": "Khoảng: today/this_week/this_month/custom"
+        }
+      },
+      "examples": [
+        "lương tính theo CH nào",
+        "CH làm mới được tính lương"
+      ],
+      "handler": "payroll_hours_basis",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/payroll_hours_basis"
+    },
+    {
+      "id": "employee_list",
+      "name": "Danh sách NV",
+      "description": "Danh sách nhân viên đang hoạt động.",
+      "system": "chamcong",
+      "roles": [
+        "Admin",
+        "Manager"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        },
+        "search": {
+          "type": "string",
+          "optional": true,
+          "description": "Từ khóa tìm"
+        }
+      },
+      "examples": [
+        "NV Q7",
+        "danh sách nhân viên",
+        "liệt kê các nv",
+        "liet ke cac nv trong he thong",
+        "danh sach nhan vien"
+      ],
+      "handler": "employee_list",
+      "actionUrl": "/dashboard/employees",
+      "api": "GET /api/assistant/skills/employee_list"
+    },
+    {
+      "id": "employee_detail",
+      "name": "Hồ sơ NV",
+      "description": "Employee profile.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "employee": {
+          "type": "employeeRef",
+          "optional": false,
+          "description": "NV (bắt buộc)"
+        }
+      },
+      "examples": [
+        "thông tin oanh.nhk",
+        "hồ sơ nv001",
+        "ho so nhan vien",
+        "thong tin nv"
+      ],
+      "handler": "employee_detail",
+      "actionUrl": "/dashboard/employees",
+      "api": "GET /api/assistant/skills/employee_detail"
+    },
+    {
+      "id": "employee_salary_grade",
+      "name": "Bậc lương NV",
+      "description": "Current grade.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "employee": {
+          "type": "employeeRef",
+          "optional": false,
+          "description": "NV (bắt buộc)"
+        }
+      },
+      "examples": [
+        "bậc lương oanh",
+        "bac luong",
+        "he so luong"
+      ],
+      "handler": "employee_salary_grade",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/employee_salary_grade"
+    },
+    {
+      "id": "employee_primary_store",
+      "name": "CH gán chính NV",
+      "description": "PrimaryStoreId.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "employee": {
+          "type": "employeeRef",
+          "optional": false,
+          "description": "NV (bắt buộc)"
+        }
+      },
+      "examples": [
+        "CH chính oanh",
+        "primary store",
+        "ch chinh",
+        "lam o cua hang nao"
+      ],
+      "handler": "employee_primary_store",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/employee_primary_store"
+    },
+    {
+      "id": "employee_insurance_config",
+      "name": "Cấu hình BH NV",
+      "description": "Insurance mode.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "employee": {
+          "type": "employeeRef",
+          "optional": false,
+          "description": "NV (bắt buộc)"
+        }
+      },
+      "examples": [
+        "oanh BH công ty hay tự mua",
+        "bao hiem nv",
+        "cau hinh bh"
+      ],
+      "handler": "employee_insurance_config",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/employee_insurance_config"
+    },
+    {
+      "id": "employee_insurance_self_report",
+      "name": "BC BH tự trả",
+      "description": "Self-purchased report.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "month": {
+          "type": "integer",
+          "optional": true,
+          "description": "Tháng 1-12"
+        },
+        "year": {
+          "type": "integer",
+          "optional": true,
+          "description": "Năm"
+        }
+      },
+      "examples": [
+        "báo cáo BH tự mua tháng 6",
+        "bao hiem tu tra",
+        "bc bh tu tra",
+        "chi phi bh tu tra"
+      ],
+      "handler": "employee_insurance_self_report",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/employee_insurance_self_report"
+    },
+    {
+      "id": "employee_bank_info",
+      "name": "STK NV",
+      "description": "Bank account.",
+      "system": "chamcong",
+      "roles": [
+        "Admin",
+        "Manager"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "employee": {
+          "type": "employeeRef",
+          "optional": false,
+          "description": "NV (bắt buộc)"
+        }
+      },
+      "examples": [
+        "stk oanh",
+        "tài khoản ngân hàng NV",
+        "tai khoan ngan hang",
+        "stk nv"
+      ],
+      "handler": "employee_bank_info",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/employee_bank_info"
+    },
+    {
+      "id": "config_stores_settings",
+      "name": "Cấu hình CH",
+      "description": "RequiredStaffPerDay, horizon…",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        }
+      },
+      "examples": [
+        "Q7 cần mấy NV/ngày",
+        "required staff",
+        "cau hinh cua hang",
+        "ch can bao nhieu nguoi",
+        "dang ky ca truoc may ngay"
+      ],
+      "handler": "config_stores_settings",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/config_stores_settings"
+    },
+    {
+      "id": "config_shifts_definitions",
+      "name": "Định nghĩa ca",
+      "description": "Shift templates.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        }
+      },
+      "examples": [
+        "ca sáng mấy giờ",
+        "định nghĩa ca",
+        "khung ca",
+        "dinh nghia ca"
+      ],
+      "handler": "config_shifts_definitions",
+      "actionUrl": "/dashboard/shifts",
+      "api": "GET /api/assistant/skills/config_shifts_definitions"
+    },
+    {
+      "id": "config_salary_grades",
+      "name": "Bậc lương hệ thống",
+      "description": "Salary grades.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {},
+      "examples": [
+        "bậc lương hệ thống",
+        "bac luong he thong",
+        "cau hinh luong"
+      ],
+      "handler": "config_salary_grades",
+      "actionUrl": "/dashboard/admin-config",
+      "api": "GET /api/assistant/skills/config_salary_grades"
+    },
+    {
+      "id": "announcements_list",
+      "name": "Thông báo nội bộ",
+      "description": "Announcements.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        }
+      },
+      "examples": [
+        "thông báo mới",
+        "announcement",
+        "thong bao moi",
+        "co thong bao gi"
+      ],
+      "handler": "announcements_list",
+      "actionUrl": "/dashboard/announcements",
+      "api": "GET /api/assistant/skills/announcements_list"
+    },
+    {
+      "id": "announcements_unread",
+      "name": "TB chưa đọc",
+      "description": "Unread count.",
+      "system": "chamcong",
+      "roles": [
+        "Employee",
+        "Manager"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {},
+      "examples": [
+        "có thông báo không"
+      ],
+      "handler": "announcements_unread",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/announcements_unread"
+    },
+    {
+      "id": "operations_dashboard_kpi",
+      "name": "KPI vận hành hôm nay",
+      "description": "Operations dashboard KPI.",
+      "system": "chamcong",
+      "roles": [
+        "Admin",
+        "Manager"
+      ],
+      "type": "query",
+      "priority": "P0",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        },
+        "date": {
+          "type": "date",
+          "optional": true,
+          "default": "today",
+          "description": "Ngày (hôm nay/hôm qua/yyyy-mm-dd)"
+        }
+      },
+      "examples": [
+        "tóm tắt vận hành hôm nay",
+        "tom tat van hanh",
+        "hôm nay mấy người check-in",
+        "KPI vận hành",
+        "kpi hom nay",
+        "tinh hinh hom nay"
+      ],
+      "handler": "operations_dashboard_kpi",
+      "actionUrl": null,
+      "api": "GET /api/dashboard/operations"
+    },
+    {
+      "id": "operations_dashboard_alerts",
+      "name": "Cảnh báo vận hành",
+      "description": "Ops alerts block.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P0",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        },
+        "date": {
+          "type": "date",
+          "optional": true,
+          "default": "today",
+          "description": "Ngày (hôm nay/hôm qua/yyyy-mm-dd)"
+        }
+      },
+      "examples": [
+        "cảnh báo hôm nay chấm công",
+        "ops alerts",
+        "canh bao hom nay",
+        "co canh bao gi"
+      ],
+      "handler": "operations_dashboard_alerts",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/operations_dashboard_alerts"
+    },
+    {
+      "id": "delivery_allowances",
+      "name": "Phụ cấp giao hàng",
+      "description": "Delivery allowances by store/month.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        },
+        "month": {
+          "type": "integer",
+          "optional": true,
+          "description": "Tháng 1-12"
+        },
+        "year": {
+          "type": "integer",
+          "optional": true,
+          "description": "Năm"
+        }
+      },
+      "examples": [
+        "phụ cấp giao tháng 6"
+      ],
+      "handler": "delivery_allowances",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/delivery_allowances"
+    },
+    {
+      "id": "camera_stores_active",
+      "name": "CH bật camera AI",
+      "description": "Stores with check-in camera enabled.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng"
+        }
+      },
+      "examples": [
+        "cửa hàng nào bật camera",
+        "camera ai đang chạy",
+        "ch bat camera",
+        "camera ai dang chay",
+        "cua hang nao bat camera"
+      ],
+      "handler": "camera_stores_active",
+      "actionUrl": "/dashboard/cameras",
+      "api": "GET /api/assistant/skills/camera_stores_active"
+    },
+    {
+      "id": "camera_recognition_today",
+      "name": "Nhận diện hôm nay",
+      "description": "Face recognition logs today.",
+      "system": "chamcong",
+      "roles": [
+        "Admin",
+        "Manager"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng"
+        }
+      },
+      "examples": [
+        "nhận diện hôm nay",
+        "camera nhan dien hom nay",
+        "face ai hom nay",
+        "nhan dien hom nay",
+        "camera hom nay"
+      ],
+      "handler": "camera_recognition_today",
+      "actionUrl": "/dashboard/cameras",
+      "api": "GET /api/assistant/skills/camera_recognition_today"
+    },
+    {
+      "id": "camera_recognition_history",
+      "name": "Lịch sử nhận diện NV",
+      "description": "Recognition history for one employee.",
+      "system": "chamcong",
+      "roles": [
+        "Admin",
+        "Manager",
+        "Employee"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "employee": {
+          "type": "employeeRef",
+          "optional": true,
+          "description": "Nhân viên"
+        }
+      },
+      "examples": [
+        "lịch sử nhận diện oanh",
+        "face log nv",
+        "lich su nhan dien"
+      ],
+      "handler": "camera_recognition_history",
+      "actionUrl": "/dashboard/cameras",
+      "api": "GET /api/assistant/skills/camera_recognition_history"
+    },
+    {
+      "id": "employee_face_status",
+      "name": "Trạng thái khuôn mặt NV",
+      "description": "Face registration status.",
+      "system": "chamcong",
+      "roles": [
+        "Admin",
+        "Manager",
+        "Employee"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "employee": {
+          "type": "employeeRef",
+          "optional": true,
+          "description": "Nhân viên"
+        }
+      },
+      "examples": [
+        "oanh đăng ký mặt chưa",
+        "khuon mat nv",
+        "face registered",
+        "dang ky mat chua"
+      ],
+      "handler": "employee_face_status",
+      "actionUrl": "/dashboard/employees",
+      "api": "GET /api/assistant/skills/employee_face_status"
+    },
+    {
+      "id": "employee_face_not_registered",
+      "name": "NV chưa đăng ký mặt",
+      "description": "Employees without face registration.",
+      "system": "chamcong",
+      "roles": [
+        "Admin",
+        "Manager"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng"
+        }
+      },
+      "examples": [
+        "ai chưa đăng ký mặt",
+        "nv chua khuon mat",
+        "chua face",
+        "chua khuon mat",
+        "ai chua dang ky mat",
+        "nv chua face"
+      ],
+      "handler": "employee_face_not_registered",
+      "actionUrl": "/dashboard/employees",
+      "api": "GET /api/assistant/skills/employee_face_not_registered"
+    },
+    {
+      "id": "employee_work_experience",
+      "name": "Kinh nghiệm làm việc NV",
+      "description": "Work experience list.",
+      "system": "chamcong",
+      "roles": [
+        "Admin",
+        "Manager",
+        "Employee"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "employee": {
+          "type": "employeeRef",
+          "optional": true,
+          "description": "Nhân viên"
+        }
+      },
+      "examples": [
+        "kinh nghiệm oanh",
+        "lam viec o dau truoc",
+        "work experience",
+        "kinh nghiem lam viec",
+        "lam o dau truoc"
+      ],
+      "handler": "employee_work_experience",
+      "actionUrl": "/dashboard/employees",
+      "api": "GET /api/assistant/skills/employee_work_experience"
+    },
+    {
+      "id": "employee_salary_coefficient_history",
+      "name": "Lịch sử hệ số lương",
+      "description": "Salary coefficient history.",
+      "system": "chamcong",
+      "roles": [
+        "Admin",
+        "Manager",
+        "Employee"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {
+        "employee": {
+          "type": "employeeRef",
+          "optional": true,
+          "description": "Nhân viên"
+        }
+      },
+      "examples": [
+        "lịch sử hệ số oanh",
+        "he so luong thay doi",
+        "luong thay doi the nao",
+        "lich su he so"
+      ],
+      "handler": "employee_salary_coefficient_history",
+      "actionUrl": "/dashboard/employees",
+      "api": "GET /api/assistant/skills/employee_salary_coefficient_history"
+    },
+    {
+      "id": "config_insurance_rates",
+      "name": "Mức BH hệ thống",
+      "description": "Insurance rate config.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "query",
+      "priority": "P1",
+      "parameters": {},
+      "examples": [
+        "mức bảo hiểm hệ thống",
+        "cau hinh bao hiem",
+        "muc bh he thong",
+        "muc bao hiem he thong"
+      ],
+      "handler": "config_insurance_rates",
+      "actionUrl": "/dashboard/admin-config",
+      "api": "GET /api/assistant/skills/config_insurance_rates"
+    },
+    {
+      "id": "action_approve_shifts",
+      "name": "Duyệt ca",
+      "description": "Open shift calendar.",
+      "system": "chamcong",
+      "roles": [
+        "Manager",
+        "Admin"
+      ],
+      "type": "action",
+      "priority": "P1",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        },
+        "date": {
+          "type": "date",
+          "optional": true,
+          "default": "today",
+          "description": "Ngày (hôm nay/hôm qua/yyyy-mm-dd)"
+        }
+      },
+      "examples": [
+        "duyệt ca ngày mai",
+        "mở lịch duyệt ca",
+        "duyệt hết ca chờ",
+        "duyet tat ca ca cho",
+        "duyet het ca cho"
+      ],
+      "handler": "action_approve_shifts",
+      "actionUrl": "/dashboard/shift-registrations",
+      "api": "GET /api/assistant/skills/action_approve_shifts"
+    },
+    {
+      "id": "action_review_attendance",
+      "name": "Duyệt giờ chấm công",
+      "description": "Open attendance review.",
+      "system": "chamcong",
+      "roles": [
+        "Manager"
+      ],
+      "type": "action",
+      "priority": "P1",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        },
+        "date": {
+          "type": "date",
+          "optional": true,
+          "default": "today",
+          "description": "Ngày (hôm nay/hôm qua/yyyy-mm-dd)"
+        }
+      },
+      "examples": [
+        "duyệt giờ Q7"
+      ],
+      "handler": "action_review_attendance",
+      "actionUrl": "/dashboard/attendance",
+      "api": "GET /api/assistant/skills/action_review_attendance"
+    },
+    {
+      "id": "action_run_payroll",
+      "name": "Tính lương",
+      "description": "Open payroll run.",
+      "system": "chamcong",
+      "roles": [
+        "Admin",
+        "Manager"
+      ],
+      "type": "action",
+      "priority": "P1",
+      "parameters": {
+        "store": {
+          "type": "storeRef",
+          "optional": false,
+          "description": "Cửa hàng (bắt buộc)"
+        },
+        "month": {
+          "type": "integer",
+          "optional": true,
+          "description": "Tháng 1-12"
+        },
+        "year": {
+          "type": "integer",
+          "optional": true,
+          "description": "Năm"
+        }
+      },
+      "examples": [
+        "tính lương Q7 tháng 6",
+        "tinh luong",
+        "chay bang luong",
+        "tinh luong thang nay"
+      ],
+      "handler": "action_run_payroll",
+      "actionUrl": "/dashboard/payroll",
+      "api": "GET /api/assistant/skills/action_run_payroll"
+    },
+    {
+      "id": "help_capabilities",
+      "name": "Bot làm được gì",
+      "description": "Kha nang tro ly theo role dang nhap.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "meta",
+      "priority": "P0",
+      "parameters": {
+        "role": {
+          "type": "string",
+          "optional": true,
+          "description": "Vai trò user"
+        }
+      },
+      "examples": [
+        "em làm được gì",
+        "hỗ trợ gì",
+        "bot làm được những gì",
+        "ban co the lam gi",
+        "ho tro gi",
+        "huong dan"
+      ],
+      "handler": "help_capabilities",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/help_capabilities"
+    },
+    {
+      "id": "nav_open_page",
+      "name": "Mở màn hệ thống",
+      "description": "Chỉ mở trang + bộ lọc, không truy vấn số liệu.",
+      "system": "chamcong",
+      "roles": [
+        "Admin"
+      ],
+      "type": "action",
+      "priority": "P1",
+      "parameters": {
+        "page": {
+          "type": "string",
+          "optional": true,
+          "description": "Màn hệ thống"
+        },
+        "store": {
+          "type": "storeRef",
+          "optional": true,
+          "description": "Cửa hàng (tên hoặc id)"
+        },
+        "status": {
+          "type": "string",
+          "optional": true,
+          "description": "Trạng thái"
+        }
+      },
+      "examples": [
+        "mở danh sách đơn",
+        "vào kiểm kê",
+        "mở chấm công",
+        "mo cham cong",
+        "mo phan ca",
+        "mo luong",
+        "mo nhan vien"
+      ],
+      "handler": "nav_open_page",
+      "actionUrl": null,
+      "api": "GET /api/assistant/skills/nav_open_page"
+    }
+  ]
+}

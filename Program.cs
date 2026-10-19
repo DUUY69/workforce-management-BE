@@ -9,16 +9,41 @@ using WorkforceManagement.Api.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Render / Docker: PORT hoặc ASPNETCORE_URLS
+builder.Configuration.AddJsonFile("appsettings.Assistant.local.json", optional: true, reloadOnChange: true);
+builder.Configuration.AddJsonFile("appsettings.Smtp.local.json", optional: true, reloadOnChange: true);
+
+// Port: ASPNETCORE_URLS > PORT > Production mặc định 5002 (tránh đụng AdminDashboard port 5000)
+var aspnetUrls = Environment.GetEnvironmentVariable("ASPNETCORE_URLS");
 var port = Environment.GetEnvironmentVariable("PORT");
-if (!string.IsNullOrEmpty(port))
-    builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+if (string.IsNullOrWhiteSpace(aspnetUrls))
+{
+    if (string.IsNullOrWhiteSpace(port) && builder.Environment.IsProduction())
+        port = "5002";
+    if (!string.IsNullOrWhiteSpace(port))
+        builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+}
 
 // ── Database ──────────────────────────────────────────────────────────────────
 var connStr = builder.Configuration.GetConnectionString("DefaultConnection");
-if (!string.IsNullOrEmpty(connStr) && !connStr.Contains("Encoding=", StringComparison.OrdinalIgnoreCase))
-    connStr += ";Encoding=UTF8";
-builder.Services.AddDbContext<AppDbContext>(opt => opt.UseNpgsql(connStr));
+if (!string.IsNullOrEmpty(connStr))
+{
+    var isSqlServer = connStr.Contains("Server=", StringComparison.OrdinalIgnoreCase)
+        || connStr.Contains("Data Source=", StringComparison.OrdinalIgnoreCase);
+    if (!isSqlServer && !connStr.Contains("Encoding=", StringComparison.OrdinalIgnoreCase))
+        connStr += ";Encoding=UTF8";
+
+    builder.Services.AddDbContext<AppDbContext>(opt =>
+    {
+        if (isSqlServer)
+            opt.UseSqlServer(connStr);
+        else
+            opt.UseNpgsql(connStr);
+    });
+}
+else
+{
+    throw new InvalidOperationException("Missing ConnectionStrings:DefaultConnection");
+}
 
 // ── JWT Auth ──────────────────────────────────────────────────────────────────
 var jwtKey = builder.Configuration["Jwt:Key"]!;
@@ -39,6 +64,7 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     });
 
 builder.Services.AddAuthorization();
+builder.Services.AddMemoryCache();
 
 // ── CORS ──────────────────────────────────────────────────────────────────────
 var corsOrigins = (builder.Configuration["Cors:Origins"] ?? "http://localhost:5174")
@@ -47,15 +73,50 @@ var corsOrigins = (builder.Configuration["Cors:Origins"] ?? "http://localhost:51
 builder.Services.AddCors(opt =>
     opt.AddDefaultPolicy(p => p.WithOrigins(corsOrigins).AllowAnyHeader().AllowAnyMethod()));
 
+builder.Services.Configure<WfAssistantOpenAiOptions>(
+    builder.Configuration.GetSection(WfAssistantOpenAiOptions.SectionName));
+builder.Services.PostConfigure<WfAssistantOpenAiOptions>(opts =>
+{
+    if (!string.IsNullOrWhiteSpace(opts.ApiKey)) return;
+    if (string.Equals(opts.Provider, "openrouter", StringComparison.OrdinalIgnoreCase))
+    {
+        var orKey = Environment.GetEnvironmentVariable("OPENROUTER_API_KEY");
+        if (!string.IsNullOrWhiteSpace(orKey))
+            opts.ApiKey = orKey;
+        return;
+    }
+    var envKey = Environment.GetEnvironmentVariable("OPENAI_API_KEY");
+    if (!string.IsNullOrWhiteSpace(envKey))
+        opts.ApiKey = envKey;
+});
+builder.Services.AddScoped<WfAssistantAiSettingsService>();
+builder.Services.AddHttpClient<WfAssistantOpenAiService>(c =>
+{
+    c.Timeout = TimeSpan.FromSeconds(45);
+});
+
 // ── Services ──────────────────────────────────────────────────────────────────
+builder.Services.AddSingleton(WfAssistantSkillCatalog.Load(builder.Environment));
+builder.Services.AddScoped<WfAssistantEntityResolver>();
+builder.Services.AddScoped<WfAssistantExecutor>();
+builder.Services.AddScoped<WfAssistantPlanner>();
+builder.Services.AddScoped<WfAssistantLearningService>();
+builder.Services.AddScoped<WfAssistantAlertService>();
+builder.Services.AddScoped<WfAssistantHarness>();
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<PayrollService>();
+builder.Services.AddScoped<EmployeeStorePendingChangeService>();
+builder.Services.AddScoped<RecruitmentEmailService>();
+builder.Services.Configure<SmtpEmailOptions>(builder.Configuration.GetSection(SmtpEmailOptions.SectionName));
+builder.Services.AddHostedService<AutoCheckoutService>();
+builder.Services.AddHostedService<AutoConfirmPayslipService>();
 
 // ── Controllers + Swagger ─────────────────────────────────────────────────────
 builder.Services.AddControllers()
     .AddJsonOptions(opt =>
     {
         opt.JsonSerializerOptions.PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase;
+        opt.JsonSerializerOptions.Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
     });
 
 builder.Services.AddEndpointsApiExplorer();
@@ -80,6 +141,15 @@ builder.Services.AddSwaggerGen(c =>
 });
 
 var app = builder.Build();
+
+await RecruitmentContentSeed.EnsureAsync(app.Services);
+await ApplyFormSchemaSeed.EnsureAsync(app.Services);
+await PayrollSchemaEnsure.EnsureAsync(app.Services);
+
+// Static files for career uploads
+var webRoot = Path.Combine(app.Environment.ContentRootPath, "wwwroot");
+Directory.CreateDirectory(Path.Combine(webRoot, "uploads", "careers"));
+app.UseStaticFiles();
 
 // ── Middleware pipeline ───────────────────────────────────────────────────────
 app.UseMiddleware<ExceptionMiddleware>();

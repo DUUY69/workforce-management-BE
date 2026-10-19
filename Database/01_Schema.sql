@@ -162,9 +162,9 @@ CREATE TABLE Payrolls (
     CreatedBy   INT NOT NULL REFERENCES Users(Id),
     CreatedAt   DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
     ApprovedBy  INT NULL REFERENCES Users(Id),
-    ApprovedAt  DATETIME2 NULL,
-    CONSTRAINT UQ_Payrolls UNIQUE (StoreId, Month, Year)
+    ApprovedAt  DATETIME2 NULL
 );
+-- Nhiều bản / cùng CH+tháng+năm (mỗi lần «Tính lương» = 1 bản). Xem script 29.
 GO
 
 -- PayrollDetails
@@ -174,7 +174,7 @@ CREATE TABLE PayrollDetails (
     PayrollId        INT NOT NULL REFERENCES Payrolls(Id),
     EmployeeId       INT NOT NULL REFERENCES Employees(Id),
     WorkedDays       DECIMAL(5,2)  NOT NULL DEFAULT 0,
-    WorkedHours      DECIMAL(7,2)  NOT NULL DEFAULT 0,
+    WorkedHours      DECIMAL(12,6) NOT NULL DEFAULT 0,
     OvertimeHours    DECIMAL(5,2)  NOT NULL DEFAULT 0,
     BaseSalaryPerHour DECIMAL(18,2) NOT NULL,
     Coefficient      DECIMAL(5,2)  NOT NULL,

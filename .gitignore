@@ -13,6 +13,8 @@ publish/
 ## Local secrets
 appsettings.Development.json
 appsettings.Production.json
+appsettings.Assistant.local.json
+appsettings.Smtp.local.json
 
 ## OS
 Thumbs.db

@@ -1,0 +1,18 @@
+{
+  "Assistant": {
+    "OpenAi": {
+      "LiteMode": false,
+      "Enabled": true,
+      "Provider": "openrouter",
+      "BaseUrl": "https://openrouter.ai/api/v1",
+      "Model": "openai/gpt-oss-120b:free",
+      "ApiKey": "sk-or-v1-YOUR_KEY_HERE",
+      "UseForPlanning": true,
+      "UseForResponseFormat": false,
+      "UseForIntentSummary": false,
+      "UseForGeneralChat": true,
+      "MaxTokens": 400,
+      "Temperature": 0.2
+    }
+  }
+}
