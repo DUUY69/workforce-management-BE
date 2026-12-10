@@ -319,23 +319,111 @@ public class ConfigController : ControllerBase
 
 
     [HttpDelete("insurance-rates/{id:int}")]
-
     [Authorize(Roles = "Admin")]
-
     public async Task<IActionResult> DeleteInsuranceRate(int id)
-
     {
-
         var rate = await _db.InsuranceRates.FindAsync(id);
-
         if (rate == null) return NotFound(ApiResponse.Fail("Không tìm thấy mức trừ BH."));
-
         _db.InsuranceRates.Remove(rate);
+        await _db.SaveChangesAsync();
+        return Ok(ApiResponse.Ok("Xoá mức trừ BH thành công."));
+    }
+
+    [HttpGet("holidays")]
+    public async Task<IActionResult> GetHolidays([FromQuery] int? year, [FromQuery] bool? activeOnly)
+    {
+        try
+        {
+            var q = _db.Holidays.AsQueryable();
+            if (activeOnly == true)
+                q = q.Where(x => x.IsActive);
+            if (year.HasValue && year.Value > 0)
+            {
+                var start = new DateOnly(year.Value, 1, 1);
+                var end = new DateOnly(year.Value, 12, 31);
+                q = q.Where(x => x.Date >= start && x.Date <= end);
+            }
+
+            var list = await q.OrderBy(x => x.Date).ToListAsync();
+            return Ok(ApiResponse<List<HolidayDto>>.Ok(list.Select(MapHoliday).ToList()));
+        }
+        catch (Exception ex) when (IsSchemaError(ex))
+        {
+            return Ok(ApiResponse<List<HolidayDto>>.Ok(new()));
+        }
+    }
+
+    [HttpPost("holidays")]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> CreateHoliday([FromBody] SaveHolidayDto dto)
+    {
+        if (string.IsNullOrWhiteSpace(dto.Date) || !DateOnly.TryParse(dto.Date.Trim(), out var date))
+            return BadRequest(ApiResponse.Fail("Ngày lễ không hợp lệ (định dạng YYYY-MM-DD)."));
+
+        if (string.IsNullOrWhiteSpace(dto.Name))
+            return BadRequest(ApiResponse.Fail("Tên ngày lễ không được để trống."));
+
+        if (dto.Multiplier <= 0)
+            return BadRequest(ApiResponse.Fail("Hệ số lương ngày lễ phải lớn hơn 0."));
+
+        if (await _db.Holidays.AnyAsync(x => x.Date == date))
+            return BadRequest(ApiResponse.Fail($"Ngày '{date:yyyy-MM-dd}' đã được cấu hình ngày lễ."));
+
+        var holiday = new Holiday
+        {
+            Date = date,
+            Name = dto.Name.Trim(),
+            Multiplier = dto.Multiplier,
+            IsActive = dto.IsActive,
+            CreatedAt = DateTime.UtcNow
+        };
+
+        _db.Holidays.Add(holiday);
+        await _db.SaveChangesAsync();
+
+        return Ok(ApiResponse<HolidayDto>.Ok(MapHoliday(holiday), "Tạo ngày lễ thành công."));
+    }
+
+    [HttpPut("holidays/{id:int}")]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> UpdateHoliday(int id, [FromBody] SaveHolidayDto dto)
+    {
+        var holiday = await _db.Holidays.FindAsync(id);
+        if (holiday == null) return NotFound(ApiResponse.Fail("Không tìm thấy ngày lễ."));
+
+        if (string.IsNullOrWhiteSpace(dto.Date) || !DateOnly.TryParse(dto.Date.Trim(), out var date))
+            return BadRequest(ApiResponse.Fail("Ngày lễ không hợp lệ (định dạng YYYY-MM-DD)."));
+
+        if (string.IsNullOrWhiteSpace(dto.Name))
+            return BadRequest(ApiResponse.Fail("Tên ngày lễ không được để trống."));
+
+        if (dto.Multiplier <= 0)
+            return BadRequest(ApiResponse.Fail("Hệ số lương ngày lễ phải lớn hơn 0."));
+
+        if (await _db.Holidays.AnyAsync(x => x.Date == date && x.Id != id))
+            return BadRequest(ApiResponse.Fail($"Ngày '{date:yyyy-MM-dd}' đã được cấu hình ngày lễ."));
+
+        holiday.Date = date;
+        holiday.Name = dto.Name.Trim();
+        holiday.Multiplier = dto.Multiplier;
+        holiday.IsActive = dto.IsActive;
 
         await _db.SaveChangesAsync();
 
-        return Ok(ApiResponse.Ok("Xoá mức trừ BH thành công."));
+        return Ok(ApiResponse<HolidayDto>.Ok(MapHoliday(holiday), "Cập nhật ngày lễ thành công."));
+    }
 
+    [HttpDelete("holidays/{id:int}")]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> DeleteHoliday(int id)
+    {
+        var holiday = await _db.Holidays.FindAsync(id);
+        if (holiday == null) return NotFound(ApiResponse.Fail("Không tìm thấy ngày lễ."));
+
+        _db.Holidays.Remove(holiday);
+        await _db.SaveChangesAsync();
+
+        return Ok(ApiResponse.Ok("Xoá ngày lễ thành công."));
     }
 
 
@@ -408,6 +496,16 @@ public class ConfigController : ControllerBase
 
         CreatedAt = r.CreatedAt.ToString("yyyy-MM-dd"),
 
+    };
+
+    private static HolidayDto MapHoliday(Holiday h) => new()
+    {
+        Id = h.Id,
+        Date = h.Date.ToString("yyyy-MM-dd"),
+        Name = h.Name,
+        Multiplier = h.Multiplier,
+        IsActive = h.IsActive,
+        CreatedAt = h.CreatedAt.ToString("yyyy-MM-dd"),
     };
 
     private static bool IsSchemaError(Exception ex)

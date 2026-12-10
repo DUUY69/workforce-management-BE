@@ -34,4 +34,25 @@ public class UpdatePayrollDetailDto
 	public string? BankAccountName { get; set; }
 
 	public string? BankAccountNo { get; set; }
+
+	public System.Collections.Generic.List<UpdateAllowanceItemDto>? Allowances { get; set; }
+}
+
+public class UpdateAllowanceItemDto
+{
+	public int? Id { get; set; }
+
+	public string Code { get; set; } = "DELIVERY";
+
+	public string Name { get; set; } = "Giao hàng";
+
+	public string CalculationType { get; set; } = "PerUnit";
+
+	public decimal Quantity { get; set; }
+
+	public decimal? UnitPrice { get; set; }
+
+	public decimal? Amount { get; set; }
+
+	public string? Note { get; set; }
 }

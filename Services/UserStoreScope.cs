@@ -61,9 +61,14 @@ public class UserStoreScope
 		}
 		if (IsManager)
 		{
-			_managedStoreIds = await (from s in _db.Stores
-				where s.ManagerEmployeeId == (int?)EmployeeId.Value && s.IsActive
-				select s.Id).ToListAsync();
+			_managedStoreIds = await _db.Stores
+				.Where(s => s.IsActive && (
+					s.StoreManagers.Any(sm => sm.EmployeeId == EmployeeId.Value) ||
+					s.ManagerEmployeeId == EmployeeId.Value
+				))
+				.Select(s => s.Id)
+				.Distinct()
+				.ToListAsync();
 			return _managedStoreIds;
 		}
 		_managedStoreIds = await (from es in _db.EmployeeStores

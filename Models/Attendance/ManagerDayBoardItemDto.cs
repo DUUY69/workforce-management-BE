@@ -43,4 +43,12 @@ public class ManagerDayBoardItemDto
 	public decimal? ConfirmedHours { get; set; }
 
 	public decimal? SuggestedHours { get; set; }
+
+	public int? PendingAdjustmentRequestId { get; set; }
+
+	public string? PendingAdjustmentType { get; set; }
+
+	public string? PendingAdjustmentCheckIn { get; set; }
+
+	public string? PendingAdjustmentCheckOut { get; set; }
 }

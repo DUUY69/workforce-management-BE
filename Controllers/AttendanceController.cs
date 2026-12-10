@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -225,6 +227,19 @@ public class AttendanceController : ControllerBase
 			orderby r.StoreId, r.StartTime
 			select r).ToListAsync();
 		List<Attendance> attendances = await _db.Attendances.Where((Attendance a) => a.WorkDate == wd).ToListAsync();
+		IQueryable<AttendanceAdjustmentRequest> pendingAdjQ = _db.AttendanceAdjustmentRequests.AsNoTracking()
+			.Where(r => r.WorkDate == wd && r.Status == "Pending");
+		if (managedStoreIds != null)
+		{
+			pendingAdjQ = pendingAdjQ.Where(r => managedStoreIds.Contains(r.StoreId));
+		}
+		if (storeId.HasValue)
+		{
+			pendingAdjQ = pendingAdjQ.Where(r => r.StoreId == storeId.Value);
+		}
+		List<AttendanceAdjustmentRequest> pendingAdjustments = await pendingAdjQ
+			.OrderByDescending(r => r.Id)
+			.ToListAsync();
 		List<ManagerDayBoardItemDto> list = new List<ManagerDayBoardItemDto>();
 		foreach (IGrouping<(int, int), ShiftRegistration> item3 in from s in shifts
 			group s by (EmployeeId: s.EmployeeId, StoreId: s.StoreId))
@@ -235,6 +250,14 @@ public class AttendanceController : ControllerBase
 			{
 				ShiftRegistration shiftRegistration = list2.First((ShiftRegistration r) => r.Id == block.FirstRegistrationId);
 				Attendance attendance = AttendanceLookup.FindForRegistration(attendances, list3, shiftRegistration);
+				AttendanceAdjustmentRequest? pendingAdj = attendance != null
+					? pendingAdjustments.FirstOrDefault(r => r.AttendanceId == attendance.Id)
+					: pendingAdjustments.FirstOrDefault(r =>
+						r.RequestType == "ManualRecord"
+						&& r.EmployeeId == shiftRegistration.EmployeeId
+						&& r.StoreId == block.StoreId
+						&& r.ShiftRegistrationId.HasValue
+						&& block.RegistrationIds.Contains(r.ShiftRegistrationId.Value));
 				ManagerDayBoardItemDto managerDayBoardItemDto = new ManagerDayBoardItemDto
 				{
 					ShiftRegistrationId = block.FirstRegistrationId,
@@ -247,7 +270,11 @@ public class AttendanceController : ControllerBase
 					ScheduledStart = block.StartTime.ToString("HH:mm"),
 					ScheduledEnd = block.EndTime.ToString("HH:mm"),
 					ScheduledHours = AttendanceRules.CalcWorkedHours(block.StartTime, block.EndTime),
-					AttendanceId = attendance?.Id
+					AttendanceId = attendance?.Id,
+					PendingAdjustmentRequestId = pendingAdj?.Id,
+					PendingAdjustmentType = pendingAdj?.RequestType,
+					PendingAdjustmentCheckIn = pendingAdj?.ProposedCheckIn.ToString("HH:mm"),
+					PendingAdjustmentCheckOut = pendingAdj?.ProposedCheckOut.ToString("HH:mm")
 				};
 				if (attendance == null)
 				{
@@ -369,7 +396,7 @@ public class AttendanceController : ControllerBase
 			if (await scope.CanAccessStoreAsync(att.StoreId) && (await ApplyManagerConfirmAsync(att, new ManagerConfirmAttendanceDto
 			{
 				Note = dto.Note
-			}, trackEdit: false)).Item1)
+			}, trackEdit: false, allowTimeOverride: false)).Item1)
 			{
 				confirmed++;
 			}
@@ -420,7 +447,7 @@ public class AttendanceController : ControllerBase
 	}
 
 	[HttpPost("manager-record-shift")]
-	[Authorize(Roles = "Admin,Manager")]
+	[Authorize(Roles = "Admin")]
 	public async Task<IActionResult> ManagerRecordShift([FromBody] ManagerRecordShiftDto dto)
 	{
 		ShiftRegistration reg = await _db.ShiftRegistrations.Include((ShiftRegistration r) => r.Employee).Include((ShiftRegistration r) => r.Store).FirstOrDefaultAsync((ShiftRegistration r) => r.Id == dto.ShiftRegistrationId);
@@ -465,6 +492,17 @@ public class AttendanceController : ControllerBase
 		(TimeOnly CheckIn, TimeOnly CheckOut) tuple = AttendanceRules.ResolveFinalTimes(block.StartTime, block.EndTime, actualIn, actualOut);
 		TimeOnly item = tuple.CheckIn;
 		TimeOnly item2 = tuple.CheckOut;
+		if (await _db.Attendances.AsNoTracking().AnyAsync(a =>
+			a.EmployeeId == reg.EmployeeId
+			&& a.StoreId == reg.StoreId
+			&& a.WorkDate == reg.WorkDate
+			&& a.Status == "Worked"
+			&& a.CheckOut != null
+			&& a.CheckIn < item2
+			&& a.CheckOut.Value > item))
+		{
+			return Conflict(ApiResponse.Fail("Khung giờ chấm công bị trùng với ca đã chấm khác trong ngày."));
+		}
 		decimal standardHours = AttendanceRules.CalcWorkedHours(block.StartTime, block.EndTime);
 		Attendance attendance = new Attendance
 		{
@@ -672,7 +710,7 @@ public class AttendanceController : ControllerBase
 	}
 
 	[HttpPost("confirm-shift")]
-	[Authorize(Roles = "Admin,Manager")]
+	[Authorize(Roles = "Admin")]
 	public async Task<IActionResult> ConfirmShift([FromBody] ConfirmShiftAttendanceDto dto)
 	{
 		ShiftRegistration reg = await _db.ShiftRegistrations.Include((ShiftRegistration r) => r.Employee).Include((ShiftRegistration r) => r.Store).FirstOrDefaultAsync((ShiftRegistration r) => r.Id == dto.ShiftRegistrationId);
@@ -741,17 +779,10 @@ public class AttendanceController : ControllerBase
 	}
 
 	[HttpPost("check-in")]
-	[Authorize(Roles = "Employee,Manager")]
+	[Authorize(Roles = "Admin")]
 	public async Task<IActionResult> CheckIn([FromBody] CheckInDto dto)
 	{
-		try
-		{
-			return await CheckInInternalAsync(dto);
-		}
-		catch (DbUpdateException ex)
-		{
-			return BadRequest(ApiResponse.Fail(MapAttendanceDbError(ex)));
-		}
+		return BadRequest(ApiResponse.Fail("Tính năng tự bấm vào ca cũ đã ngừng hỗ trợ. Vui lòng tải lại trang (F5) và quét mã QR tại máy POS quán để vào ca."));
 	}
 
 	private async Task<IActionResult> CheckInInternalAsync(CheckInDto dto)
@@ -821,6 +852,191 @@ public class AttendanceController : ControllerBase
 		return Ok(ApiResponse<AttendanceDto>.Ok(await MapDtoAsync(attendance), "Đã bắt đầu ca."));
 	}
 
+	[HttpGet("pos-qr")]
+	[AllowAnonymous]
+	public async Task<IActionResult> GetPosQr([FromQuery] string? storeKey)
+	{
+		string key = !string.IsNullOrWhiteSpace(storeKey)
+			? storeKey.Trim()
+			: (Request.Headers["X-Store-Key"].FirstOrDefault()?.Trim() ?? "");
+		if (string.IsNullOrEmpty(key))
+		{
+			return Unauthorized(ApiResponse.Fail("Thiếu mã Store Key (qua header X-Store-Key hoặc query ?storeKey=...)."));
+		}
+
+		var store = await _db.Stores.FirstOrDefaultAsync(s => s.QrSecretKey == key && s.IsActive);
+		if (store == null)
+		{
+			return NotFound(ApiResponse.Fail("Store Key không hợp lệ hoặc cửa hàng đã ngừng hoạt động."));
+		}
+
+		long timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+		string rawData = $"WFQR|{store.Id}|{timestamp}";
+		string secret = store.QrSecretKey!;
+		byte[] hash = HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(rawData));
+		string signature = Convert.ToHexString(hash)[..16].ToLowerInvariant();
+		string qrToken = $"{rawData}|{signature}";
+
+		return Ok(ApiResponse<object>.Ok(new
+		{
+			qrToken,
+			storeId = store.Id,
+			storeName = store.Name,
+			expiresInSeconds = 5,
+			serverTime = timestamp
+		}, "Mã QR chấm công hợp lệ."));
+	}
+
+	[HttpPost("qr-punch")]
+	[Authorize(Roles = "Employee,Manager,Admin")]
+	public async Task<IActionResult> QrPunch([FromBody] QrPunchDto dto)
+	{
+		try
+		{
+			return await QrPunchInternalAsync(dto);
+		}
+		catch (DbUpdateException ex)
+		{
+			return BadRequest(ApiResponse.Fail(MapAttendanceDbError(ex)));
+		}
+	}
+
+	private async Task<IActionResult> QrPunchInternalAsync(QrPunchDto dto)
+	{
+		if (string.IsNullOrWhiteSpace(dto.QrToken))
+		{
+			return BadRequest(ApiResponse.Fail("Thiếu mã QR token."));
+		}
+
+		string[] parts = dto.QrToken.Trim().Split('|');
+		if (parts.Length != 4 || parts[0] != "WFQR" || !int.TryParse(parts[1], out int qrStoreId) || !long.TryParse(parts[2], out long qrTimestamp))
+		{
+			return BadRequest(ApiResponse.Fail("Mã QR không đúng định dạng."));
+		}
+
+		long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+		long diff = now - qrTimestamp;
+		if (diff > 10)
+		{
+			return BadRequest(ApiResponse.Fail("Mã QR đã hết hạn (quá 5 giây). Vui lòng quét mã mới nhất trên màn hình POS."));
+		}
+		if (diff < -15)
+		{
+			return BadRequest(ApiResponse.Fail("Thời gian thiết bị không đồng bộ."));
+		}
+
+		var store = await _db.Stores.FirstOrDefaultAsync(s => s.Id == qrStoreId && s.IsActive);
+		if (store == null || string.IsNullOrEmpty(store.QrSecretKey))
+		{
+			return NotFound(ApiResponse.Fail("Cửa hàng không tồn tại hoặc đã ngừng hoạt động."));
+		}
+
+		string rawData = $"WFQR|{qrStoreId}|{qrTimestamp}";
+		byte[] hash = HMACSHA256.HashData(Encoding.UTF8.GetBytes(store.QrSecretKey), Encoding.UTF8.GetBytes(rawData));
+		string expectedSig = Convert.ToHexString(hash)[..16].ToLowerInvariant();
+		if (!string.Equals(parts[3], expectedSig, StringComparison.OrdinalIgnoreCase))
+		{
+			return BadRequest(ApiResponse.Fail("Chữ ký mã QR không hợp lệ."));
+		}
+
+		if (!EmployeeId.HasValue)
+		{
+			return StatusCode(403, ApiResponse.Fail("Tài khoản chưa liên kết nhân viên."));
+		}
+
+		DateOnly workDate = DateOnly.TryParse(dto.WorkDate, out var wd) ? wd : DateOnly.FromDateTime(DateTime.Now);
+		string action = (dto.Action ?? "auto").Trim().ToLowerInvariant();
+
+		// Kiểm tra nếu nhân viên đang trong ca mở (Open) hôm nay
+		var openAttendance = await _db.Attendances
+			.Include(a => a.Employee)
+			.Include(a => a.Store)
+			.FirstOrDefaultAsync(a => a.EmployeeId == EmployeeId.Value && a.WorkDate == workDate && a.ReviewStatus == "Open");
+
+		// Tương thích luồng Camera AI cũ: nếu ca vừa bị AutoCheckoutService tự đóng (IsFaceCheckin && PendingReview)
+		// mà nhân viên quét QR tại quán để chốt giờ ra thực tế
+		if (openAttendance == null && (action == "check-out" || action == "auto"))
+		{
+			var autoClosed = await _db.Attendances
+				.Include(a => a.Employee)
+				.Include(a => a.Store)
+				.Where(a => a.EmployeeId == EmployeeId.Value
+					&& a.WorkDate == workDate
+					&& a.StoreId == store.Id
+					&& a.IsFaceCheckin
+					&& a.ReviewStatus == "PendingReview"
+					&& (!dto.ShiftRegistrationId.HasValue || a.ShiftRegistrationId == dto.ShiftRegistrationId.Value))
+				.OrderByDescending(a => a.Id)
+				.FirstOrDefaultAsync();
+			if (autoClosed != null)
+			{
+				openAttendance = autoClosed;
+			}
+		}
+
+		if (action == "check-out" && openAttendance == null)
+		{
+			return BadRequest(ApiResponse.Fail("Bạn chưa có ca đang mở để kết thúc."));
+		}
+
+		if (action == "check-in" && openAttendance != null)
+		{
+			return BadRequest(ApiResponse.Fail($"Bạn đang trong ca tại {openAttendance.Store?.Name ?? "cửa hàng"} — vui lòng kết thúc ca trước khi vào ca mới."));
+		}
+
+		if (openAttendance != null && (action == "check-out" || action == "auto"))
+		{
+			if (openAttendance.StoreId != store.Id)
+			{
+				return BadRequest(ApiResponse.Fail($"Bạn đang mở ca tại {openAttendance.Store?.Name}, không thể kết thúc tại {store.Name}."));
+			}
+
+			TimeOnly timeNow = TimeOnly.FromDateTime(DateTime.Now);
+			if (openAttendance.ActualCheckIn.HasValue && timeNow < openAttendance.ActualCheckIn.Value)
+			{
+				return BadRequest(ApiResponse.Fail("Giờ ra phải sau giờ vào."));
+			}
+			openAttendance.ActualCheckOut = timeNow;
+			openAttendance.IsFaceCheckin = false;
+			openAttendance.ReviewStatus = "PendingReview";
+			openAttendance.UpdatedBy = CurrentUserId;
+			openAttendance.UpdatedAt = DateTime.UtcNow;
+			await _db.SaveChangesAsync();
+
+			if (Role == "Manager")
+			{
+				var (ok, err) = await ApplyManagerConfirmAsync(openAttendance, new ManagerConfirmAttendanceDto(), trackEdit: false);
+				if (!ok)
+				{
+					return BadRequest(ApiResponse.Fail(err ?? "Không thể tự xác nhận giờ."));
+				}
+				return Ok(ApiResponse<AttendanceDto>.Ok(await MapDtoAsync(openAttendance), $"Đã kết thúc ca lúc {timeNow:HH\\:mm} tại {store.Name} và tự xác nhận giờ."));
+			}
+
+			return Ok(ApiResponse<AttendanceDto>.Ok(await MapDtoAsync(openAttendance), $"Đã kết thúc ca lúc {timeNow:HH\\:mm} tại {store.Name}. Giờ sẽ chờ quản lý xác nhận."));
+		}
+
+		// Nếu chưa trong ca -> Thực hiện Check-In
+		if (dto.ShiftRegistrationId.HasValue)
+		{
+			var targetReg = await _db.ShiftRegistrations.AsNoTracking()
+				.Include(r => r.Store)
+				.FirstOrDefaultAsync(r => r.Id == dto.ShiftRegistrationId.Value && r.EmployeeId == EmployeeId.Value);
+			if (targetReg != null && targetReg.StoreId != store.Id)
+			{
+				return BadRequest(ApiResponse.Fail($"Mã QR này của \"{store.Name}\", nhưng ca làm bạn chọn thuộc \"{targetReg.Store?.Name ?? "cửa hàng khác"}\"."));
+			}
+		}
+
+		var checkInDto = new CheckInDto
+		{
+			StoreId = store.Id,
+			ShiftRegistrationId = dto.ShiftRegistrationId,
+			WorkDate = dto.WorkDate
+		};
+		return await CheckInInternalAsync(checkInDto);
+	}
+
 	[HttpPost("face-checkin")]
 	[AllowAnonymous]
 	[ApiKeyAuthorize]
@@ -877,7 +1093,8 @@ public class AttendanceController : ControllerBase
 		if (openForCurrent != null)
 		{
 			openForCurrent.LastSeenAt = nowLocal;
-			openForCurrent.IsFaceCheckin = true;
+			// Không ghi đè IsFaceCheckin = true nếu ca này do nhân viên chủ động quét QR / bấm vào ca,
+			// tránh việc AutoCheckoutService tự đóng ca giữa chừng khi nhân viên rời vùng camera.
 			openForCurrent.UpdatedBy = emp.UserId;
 			openForCurrent.UpdatedAt = DateTime.UtcNow;
 			if (action == "out")
@@ -1006,7 +1223,7 @@ public class AttendanceController : ControllerBase
 	}
 
 	[HttpPost("{id:int}/check-out")]
-	[Authorize]
+	[Authorize(Roles = "Admin")]
 	public async Task<IActionResult> CheckOut(int id)
 	{
 		Attendance a = await _db.Attendances.Include((Attendance x) => x.Employee).Include((Attendance x) => x.Store).FirstOrDefaultAsync((Attendance x) => x.Id == id);
@@ -1021,10 +1238,7 @@ public class AttendanceController : ControllerBase
 		bool isSelf = EmployeeId.HasValue && EmployeeId.Value == a.EmployeeId;
 		if (Role == "Employee" || (Role == "Manager" && isSelf))
 		{
-			if (!isSelf)
-			{
-				return StatusCode(403, ApiResponse.Fail("Chỉ được kết thúc ca của chính mình."));
-			}
+			return BadRequest(ApiResponse.Fail("Tính năng tự bấm kết thúc ca cũ đã ngừng hỗ trợ. Vui lòng tải lại trang (F5) và quét mã QR tại máy POS quán để kết thúc ca."));
 		}
 		else
 		{
@@ -1057,7 +1271,7 @@ public class AttendanceController : ControllerBase
 	}
 
 	[HttpPost("{id:int}/manager-set-times")]
-	[Authorize(Roles = "Admin,Manager")]
+	[Authorize(Roles = "Admin")]
 	public async Task<IActionResult> ManagerSetTimes(int id, [FromBody] ManagerConfirmAttendanceDto dto)
 	{
 		Attendance a = await _db.Attendances.Include((Attendance x) => x.Employee).Include((Attendance x) => x.Store).FirstOrDefaultAsync((Attendance x) => x.Id == id);
@@ -1153,7 +1367,7 @@ public class AttendanceController : ControllerBase
 			await _db.SaveChangesAsync();
 			return Ok(ApiResponse<AttendanceDto>.Ok(await MapDtoAsync(a), "Đã xác nhận không đi làm."));
 		}
-		var (flag3, text) = await ApplyManagerConfirmAsync(a, dto, !isSelf);
+		var (flag3, text) = await ApplyManagerConfirmAsync(a, dto, !isSelf, allowTimeOverride: Role == "Admin");
 		if (!flag3)
 		{
 			return BadRequest(ApiResponse.Fail(text ?? "Không thể duyệt."));
@@ -1161,7 +1375,7 @@ public class AttendanceController : ControllerBase
 		return Ok(ApiResponse<AttendanceDto>.Ok(await MapDtoAsync(a), isSelf ? "Đã xác nhận giờ chấm công (bản thân)." : "Đã lưu giờ chấm công."));
 	}
 
-	private async Task<(bool Ok, string? Error)> ApplyManagerConfirmAsync(Attendance a, ManagerConfirmAttendanceDto dto, bool trackEdit)
+	private async Task<(bool Ok, string? Error)> ApplyManagerConfirmAsync(Attendance a, ManagerConfirmAttendanceDto dto, bool trackEdit, bool allowTimeOverride = true)
 	{
 		if (a.ReviewStatus != "PendingReview")
 		{
@@ -1180,17 +1394,41 @@ public class AttendanceController : ControllerBase
 		bool flag = false;
 		TimeOnly result;
 		TimeOnly result2;
-		if (!string.IsNullOrWhiteSpace(dto.CheckIn) && !string.IsNullOrWhiteSpace(dto.CheckOut))
+		if (!string.IsNullOrWhiteSpace(dto.CheckIn) || !string.IsNullOrWhiteSpace(dto.CheckOut))
 		{
-			if (!TimeOnly.TryParse(dto.CheckIn, out result) || !TimeOnly.TryParse(dto.CheckOut, out result2))
+			if (!string.IsNullOrWhiteSpace(dto.CheckIn))
 			{
-				return (Ok: false, Error: "Giờ không hợp lệ (HH:mm).");
+				if (!TimeOnly.TryParse(dto.CheckIn, out result))
+				{
+					return (Ok: false, Error: "Giờ vào không hợp lệ (HH:mm).");
+				}
+				result = AttendanceRules.TruncateToMinute(result);
+			}
+			else
+			{
+				result = item3;
+			}
+			if (!string.IsNullOrWhiteSpace(dto.CheckOut))
+			{
+				if (!TimeOnly.TryParse(dto.CheckOut, out result2))
+				{
+					return (Ok: false, Error: "Giờ ra không hợp lệ (HH:mm).");
+				}
+				result2 = AttendanceRules.TruncateToMinute(result2);
+			}
+			else
+			{
+				result2 = item4;
 			}
 			if (result2 <= result)
 			{
 				return (Ok: false, Error: "Giờ ra phải sau giờ vào.");
 			}
 			flag = result != item3 || result2 != item4;
+			if (!allowTimeOverride && flag)
+			{
+				throw new AttendanceAdjustmentException(403, "Quản lý không được sửa giờ chấm công. Vui lòng gửi giải trình để Admin duyệt.");
+			}
 		}
 		else
 		{
@@ -1219,7 +1457,7 @@ public class AttendanceController : ControllerBase
 	}
 
 	[HttpPost]
-	[Authorize(Roles = "Admin,Manager")]
+	[Authorize(Roles = "Admin")]
 	public async Task<IActionResult> Create([FromBody] CreateAttendanceDto dto)
 	{
 		UserStoreScope scope = new UserStoreScope(_db, base.User);
@@ -1314,7 +1552,7 @@ public class AttendanceController : ControllerBase
 	}
 
 	[HttpPut("{id:int}")]
-	[Authorize(Roles = "Admin,Manager")]
+	[Authorize(Roles = "Admin")]
 	public async Task<IActionResult> Update(int id, [FromBody] UpdateAttendanceDto dto)
 	{
 		Attendance a = await _db.Attendances.FindAsync(id);
@@ -1339,6 +1577,18 @@ public class AttendanceController : ControllerBase
 		{
 			return BadRequest(ApiResponse.Fail("Giờ ra phải sau giờ vào."));
 		}
+		if (await _db.Attendances.AsNoTracking().AnyAsync(other =>
+			other.Id != a.Id
+			&& other.EmployeeId == a.EmployeeId
+			&& other.StoreId == a.StoreId
+			&& other.WorkDate == a.WorkDate
+			&& other.Status == "Worked"
+			&& other.CheckOut != null
+			&& other.CheckIn < checkOut
+			&& other.CheckOut.Value > checkIn))
+		{
+			return Conflict(ApiResponse.Fail("Khung giờ cập nhật bị trùng với ca đã chấm khác trong ngày."));
+		}
 		(TimeOnly, TimeOnly) tuple = await GetShiftTimesAsync(a);
 		TimeOnly item = tuple.Item1;
 		TimeOnly item2 = tuple.Item2;
@@ -1355,7 +1605,7 @@ public class AttendanceController : ControllerBase
 	}
 
 	[HttpDelete("{id:int}")]
-	[Authorize(Roles = "Admin,Manager")]
+	[Authorize(Roles = "Admin")]
 	public async Task<IActionResult> Delete(int id)
 	{
 		Attendance a = await _db.Attendances.FindAsync(id);

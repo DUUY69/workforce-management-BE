@@ -11,6 +11,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 using WorkforceManagement.Api.Data;
 using WorkforceManagement.Api.Models;
+using WorkforceManagement.Api.Models.Auth;
 using WorkforceManagement.Api.Models.Employee;
 using WorkforceManagement.Api.Services;
 
@@ -22,6 +23,7 @@ namespace WorkforceManagement.Api.Controllers;
 public class EmployeesController : ControllerBase
 {
 	private readonly AppDbContext _db;
+	private readonly SalaryChangeRequestService _salaryRequests;
 
 	private int CurrentUserId => int.Parse(base.User.FindFirstValue("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier") ?? "0");
 
@@ -43,9 +45,10 @@ public class EmployeesController : ControllerBase
 		}
 	}
 
-	public EmployeesController(AppDbContext db)
+	public EmployeesController(AppDbContext db, SalaryChangeRequestService salaryRequests)
 	{
 		_db = db;
+		_salaryRequests = salaryRequests;
 	}
 
 	[HttpGet]
@@ -232,12 +235,19 @@ public class EmployeesController : ControllerBase
 		{
 			return BadRequest(ApiResponse.Fail("Dữ liệu không hợp lệ.", list));
 		}
-		string username = dto.Username.Trim();
+		if (IsManager && (dto.BaseSalaryPerHour.HasValue || dto.SalaryGradeId.HasValue))
+        {
+            if (!dto.SalaryGradeId.HasValue || string.IsNullOrWhiteSpace(dto.SalaryProposalReason) || dto.SalaryProposalReason.Trim().Length > 2000)
+                return BadRequest(ApiResponse.Fail("Chọn bậc lương và nhập lý do đề xuất, tối đa 2000 ký tự."));
+        }
+        string username = dto.Username.Trim();
 		string email = dto.Email.Trim();
-		if (IsManager && dto.Role == "Manager")
+		if (IsManager && dto.Role != "Employee")
 		{
-			return BadRequest(ApiResponse.Fail("Quản lý cửa hàng chỉ được tạo nhân viên (không tạo tài khoản Quản lý)."));
+			return StatusCode(403, ApiResponse.Fail("Quản lý cửa hàng chỉ được tạo tài khoản Nhân viên."));
 		}
+        if (dto.Role is not ("Admin" or "Manager" or "Employee"))
+            return BadRequest(ApiResponse.Fail("Vai trò không hợp lệ."));
 		string error;
 		int? primaryStoreId = ResolvePrimaryStoreId(dto.PrimaryStoreId, dto.StoreIds, dto.Role, out error);
 		if (error != null)
@@ -260,26 +270,27 @@ public class EmployeesController : ControllerBase
 		User user = await FindUserByUsernameAsync(username);
 		if (user != null)
 		{
-			if (user.Employee != null || (!IsAdmin && !IsManager))
+			if (user.Employee != null || !IsAdmin || user.Role != "Employee")
 			{
 				return BadRequest(ApiResponse.Fail(BuildDuplicateUserMessage("Username", username, user)));
 			}
-			await RemoveOrphanUserAsync(user);
 		}
 		User user2 = await FindUserByEmailAsync(email);
 		if (user2 != null)
 		{
-			if (user2.Employee != null || (!IsAdmin && !IsManager))
+			if (user2.Employee != null || !IsAdmin || user2.Role != "Employee")
 			{
 				return BadRequest(ApiResponse.Fail(BuildDuplicateUserMessage("Email", email, user2)));
 			}
-			await RemoveOrphanUserAsync(user2);
 		}
 		IActionResult result3;
 		await using (IDbContextTransaction tx = await _db.Database.BeginTransactionAsync())
 		{
 			try
 			{
+                // Cleanup and employee creation must commit or roll back together.
+                if (user != null) await RemoveOrphanUserAsync(user);
+                if (user2 != null && user2.Id != user?.Id) await RemoveOrphanUserAsync(user2);
 				User user3 = new User
 				{
 					Username = username,
@@ -329,7 +340,7 @@ public class EmployeesController : ControllerBase
 						salaryType = salaryGrade.Type;
 					}
 				}
-				if (salaryPerHour.HasValue)
+				if (salaryPerHour.HasValue && IsAdmin)
 				{
 					_db.SalaryCoefficients.Add(new SalaryCoefficient
 					{
@@ -341,19 +352,27 @@ public class EmployeesController : ControllerBase
 						CreatedBy = CurrentUserId
 					});
 				}
-				await _db.SaveChangesAsync();
-				if (dto.Role == "Manager")
-				{
-					await StoreManagerSync.SyncManagerPrimaryStoreAsync(_db, employee.Id, primaryStoreId.Value);
-					await _db.SaveChangesAsync();
-				}
-				await tx.CommitAsync();
-				result3 = Ok(ApiResponse<object>.Ok(new
+                await _db.SaveChangesAsync();
+                SalaryChangeRequest? initialRequest = null;
+                if (IsManager && dto.SalaryGradeId.HasValue)
+                    initialRequest = await _salaryRequests.CreateAsync(User, employee.Id, new CreateSalaryChangeRequestDto {
+                        SalaryGradeId = dto.SalaryGradeId.Value, Reason = dto.SalaryProposalReason!,
+                        EffectiveFrom = SalaryChangeRequestService.MonthStart.ToString("yyyy-MM-dd"), ClientRequestId = Guid.NewGuid()
+                    }, initial: true);
+                await tx.CommitAsync();
+                result3 = Ok(ApiResponse<object>.Ok(new
 				{
 					id = employee.Id,
-					code = employee.EmployeeCode
+					code = employee.EmployeeCode,
+                    salaryChangeRequestId = initialRequest?.Id,
+                    salaryChangeRequestStatus = initialRequest?.Status
 				}, "Tạo nhân viên thành công."));
 			}
+            catch (SalaryChangeException ex)
+            {
+                await tx.RollbackAsync();
+                result3 = StatusCode(ex.StatusCode, ApiResponse.Fail(ex.Message));
+            }
 			catch (DbUpdateException ex)
 			{
 				await tx.RollbackAsync();
@@ -417,6 +436,7 @@ public class EmployeesController : ControllerBase
 		int? oldPrimaryStoreId = employee.PrimaryStoreId;
 		List<int> oldStoreIds = employee.EmployeeStores.Select(es => es.StoreId).ToList();
 		List<int> newStoreIds = dto.StoreIds?.Where(x => x > 0).Distinct().ToList() ?? new List<int>();
+		bool hasExistingStore = oldPrimaryStoreId.HasValue && oldPrimaryStoreId.Value > 0 && oldStoreIds.Count > 0;
 		bool isStoreChanged = oldPrimaryStoreId != primaryStoreId || !oldStoreIds.SequenceEqual(newStoreIds);
 		
 		// Cập nhật role nếu có thay đổi (áp dụng ngay)
@@ -425,9 +445,14 @@ public class EmployeesController : ControllerBase
 		{
 			employee.User.Role = newRole;
 		}
+		// Thu hồi ngay, kể cả khi đổi cửa hàng chính có nhánh trả về chờ tháng sau.
+		if (oldRole == "Manager" && newRole != "Manager")
+		{
+			await StoreManagerSync.RevokeManagerFromAllStoresAsync(_db, id);
+		}
 		
-		// ✅ Xử lý thay đổi Store (delay đến tháng sau)
-		if (isStoreChanged)
+		// ✅ Xử lý thay đổi Store (chỉ delay đến tháng sau khi đổi từ cửa hàng cũ sang cửa hàng mới)
+		if (hasExistingStore && isStoreChanged)
 		{
 			try
 			{
@@ -480,26 +505,11 @@ public class EmployeesController : ControllerBase
 			}
 			catch (Exception ex) when (IsMissingTableException(ex))
 			{
-				employee.PrimaryStoreId = primaryStoreId;
-				employee.UpdatedAt = DateTime.UtcNow;
-				_db.EmployeeStores.RemoveRange(employee.EmployeeStores);
-				_db.EmployeeStores.Add(new EmployeeStore
-				{
-					EmployeeId = id,
-					StoreId = primaryStoreId.Value
-				});
-				await _db.SaveChangesAsync();
-				return Ok(ApiResponse<object>.Ok(new
-				{
-					id = id,
-					code = employee.EmployeeCode,
-					message = "Cập nhật cửa hàng thành công.",
-					warning = "⚠️ Bảng đổi cửa hàng chờ xử lý chưa tồn tại trên database. Hệ thống đã tạm thời áp dụng ngay để tránh lỗi 500. Vui lòng chạy migration 34_EmployeeStorePendingChanges.sql trên DB để bật tính năng chờ tháng sau."
-				}, "Cập nhật cửa hàng thành công."));
+				return StatusCode(503, ApiResponse.Fail("DB thiếu bảng đổi cửa hàng chờ xử lý. Chạy Database/34_EmployeeStorePendingChanges.sql trước khi cập nhật; chưa lưu thay đổi."));
 			}
 		}
 		
-		// ✅ Không thay đổi store - áp dụng ngay
+		// ✅ Không thay đổi store hoặc nhân viên chưa có cửa hàng cũ - áp dụng ngay
 		employee.PrimaryStoreId = primaryStoreId;
 		_db.EmployeeStores.RemoveRange(employee.EmployeeStores);
 		_db.EmployeeStores.Add(new EmployeeStore
@@ -507,25 +517,27 @@ public class EmployeesController : ControllerBase
 			EmployeeId = id,
 			StoreId = primaryStoreId.Value
 		});
-		
-		// Nếu role thay đổi thành Manager: sync vào Store
-		if (newRole == "Manager")
+
+		if (!hasExistingStore)
 		{
-			await StoreManagerSync.SyncManagerPrimaryStoreAsync(_db, id, primaryStoreId.Value);
-		}
-		// Nếu role thay đổi từ Manager thành không phải Manager: xoá khỏi các Store.ManagerEmployeeId
-		else if (oldRole == "Manager")
-		{
-			List<Store> stores = await _db.Stores.Where((Store s) => s.ManagerEmployeeId == id).ToListAsync();
-			foreach (Store store in stores)
+			try
 			{
-				store.ManagerEmployeeId = null;
-				store.UpdatedAt = DateTime.UtcNow;
+				List<EmployeeStorePendingChange> stalePending = await _db.EmployeeStorePendingChanges
+					.Where(p => p.EmployeeId == id && !p.IsApplied)
+					.ToListAsync();
+				if (stalePending.Count > 0)
+				{
+					_db.EmployeeStorePendingChanges.RemoveRange(stalePending);
+				}
+			}
+			catch (Exception ex) when (IsMissingTableException(ex))
+			{
+				// Bỏ qua nếu DB chưa có bảng pending changes
 			}
 		}
 		
 		employee.UpdatedAt = DateTime.UtcNow;
-		await _db.SaveChangesAsync();;
+		await _db.SaveChangesAsync();
 		return Ok(ApiResponse.Ok("Cập nhật thành công."));
 	}
 
@@ -543,6 +555,18 @@ public class EmployeesController : ControllerBase
 		emp.UpdatedAt = DateTime.UtcNow;
 		await _db.SaveChangesAsync();
 		return Ok(ApiResponse.Ok(emp.IsActive ? "Đã kích hoạt." : "Đã vô hiệu hóa."));
+	}
+
+	[HttpPost("{id:int}/reset-password")]
+	[Authorize(Roles = "Admin")]
+	public async Task<IActionResult> ResetPassword(int id, [FromBody] ResetUserPasswordRequest req, [FromServices] AuthService auth)
+	{
+		var (ok, error) = await auth.AdminResetEmployeePasswordAsync(id, req?.NewPassword ?? "");
+		if (!ok)
+		{
+			return BadRequest(ApiResponse.Fail(error ?? "Không thể đặt lại mật khẩu."));
+		}
+		return Ok(ApiResponse.Ok("Đã đặt lại mật khẩu thành công."));
 	}
 
 	[HttpPatch("me/bank")]
@@ -613,47 +637,15 @@ public class EmployeesController : ControllerBase
 	}
 
 	[HttpPost("{id:int}/salary-coefficients")]
-	[Authorize(Roles = "Admin,Manager")]
+	[Authorize(Roles = "Admin")]
 	public async Task<IActionResult> AddSalaryCoefficient(int id, [FromBody] CreateSalaryCoefficientDto dto)
 	{
+        await using var salaryTx = await _db.Database.BeginTransactionAsync();
+        await SalaryChangeRequestService.LockEmployeeAsync(_db, id);
 		UserStoreScope userStoreScope = new UserStoreScope(_db, base.User);
 		if (!(await userStoreScope.CanAccessEmployeeAsync(id)))
 		{
 			return StatusCode(403, ApiResponse.Fail("Không có quyền chỉnh lương nhân viên này."));
-		}
-		if (!IsAdmin && dto.SalaryGradeId.HasValue)
-		{
-			SalaryGrade grade = await _db.SalaryGrades.FindAsync(dto.SalaryGradeId.Value);
-			if (grade != null && (grade.MinTenureMonths > 0 || grade.MinWorkedHours > 0m))
-			{
-				Employee employee = await _db.Employees.FindAsync(id);
-				if (employee != null)
-				{
-					List<string> errors = new List<string>();
-					if (grade.MinTenureMonths > 0)
-					{
-						int num = (int)((DateTime.Today - employee.StartDate.ToDateTime(TimeOnly.MinValue)).TotalDays / 30.44);
-						if (num < grade.MinTenureMonths)
-						{
-							errors.Add($"Thâm niên chưa đủ: cần {grade.MinTenureMonths} tháng, hiện tại {num} tháng.");
-						}
-					}
-					if (grade.MinWorkedHours > 0m)
-					{
-						decimal num2 = (await (from a in _db.Attendances
-							where a.EmployeeId == id && a.CheckOut != null
-							select new { a.CheckIn, a.CheckOut }).ToListAsync()).Sum(a => (!a.CheckOut.HasValue) ? 0m : ((decimal)(a.CheckOut.Value - a.CheckIn).TotalHours));
-						if (num2 < grade.MinWorkedHours)
-						{
-							errors.Add($"Tổng giờ làm chưa đủ: cần {grade.MinWorkedHours} giờ, hiện tại {num2:0.##} giờ.");
-						}
-					}
-					if (errors.Count > 0)
-					{
-						return BadRequest(ApiResponse.Fail("Nhân viên chưa đủ điều kiện áp dụng bậc lương " + grade.Code + ". " + string.Join(" ", errors)));
-					}
-				}
-			}
 		}
 		DateOnly dateOnly = new DateOnly(DateTime.Today.Year, DateTime.Today.Month, 1);
 		DateOnly dateOnly2 = dateOnly.AddMonths(1);
@@ -687,12 +679,15 @@ public class EmployeesController : ControllerBase
 		SalaryCoefficient salaryCoefficient = await _db.SalaryCoefficients.FirstOrDefaultAsync((SalaryCoefficient sc) => sc.EmployeeId == id && sc.EffectiveFrom == effectiveFrom);
 		if (salaryCoefficient != null)
 		{
+            if (await _db.SalaryChangeRequests.AnyAsync(r => r.AppliedSalaryCoefficientId == salaryCoefficient.Id))
+                return Conflict(ApiResponse.Fail("Tháng này đã có bậc lương từ đề xuất được duyệt. Dùng chức năng Sửa bản ghi để thay đổi rõ ràng."));
 			salaryCoefficient.BaseSalaryPerHour = dto.BaseSalaryPerHour;
 			salaryCoefficient.SalaryType = salaryType;
 			salaryCoefficient.Coefficient = coefficient;
 			salaryCoefficient.Note = dto.Note;
 			salaryCoefficient.CreatedBy = CurrentUserId;
 			await _db.SaveChangesAsync();
+            await salaryTx.CommitAsync();
 			return Ok(ApiResponse.Ok("Cập nhật hệ số lương thành công."));
 		}
 		_db.SalaryCoefficients.Add(new SalaryCoefficient
@@ -706,6 +701,7 @@ public class EmployeesController : ControllerBase
 			CreatedBy = CurrentUserId
 		});
 		await _db.SaveChangesAsync();
+            await salaryTx.CommitAsync();
 		return Ok(ApiResponse.Ok("Thêm hệ số lương thành công."));
 	}
 
@@ -714,6 +710,8 @@ public class EmployeesController : ControllerBase
 	[Authorize(Roles = "Admin")]
 	public async Task<IActionResult> UpdateSalaryCoefficient(int id, int coefId, [FromBody] CreateSalaryCoefficientDto dto)
 	{
+        await using var salaryTx = await _db.Database.BeginTransactionAsync();
+        await SalaryChangeRequestService.LockEmployeeAsync(_db, id);
 		SalaryCoefficient? row = await _db.SalaryCoefficients.FirstOrDefaultAsync(sc => sc.Id == coefId && sc.EmployeeId == id);
 		if (row == null)
 			return NotFound(ApiResponse.Fail("Không tìm thấy bản ghi bậc lương."));
@@ -746,6 +744,7 @@ public class EmployeesController : ControllerBase
 			target.Note = dto.Note;
 			target.CreatedBy = CurrentUserId;
 			await _db.SaveChangesAsync();
+            await salaryTx.CommitAsync();
 			return Ok(ApiResponse.Ok($"Đã cập nhật bậc lương áp dụng từ {effectiveFrom:dd/MM/yyyy} (sửa bản ghi tháng đó)."));
 		}
 
@@ -756,6 +755,7 @@ public class EmployeesController : ControllerBase
 		target.EffectiveFrom = effectiveFrom;
 		target.CreatedBy = CurrentUserId;
 		await _db.SaveChangesAsync();
+            await salaryTx.CommitAsync();
 		return Ok(ApiResponse.Ok("Đã sửa bậc lương."));
 	}
 

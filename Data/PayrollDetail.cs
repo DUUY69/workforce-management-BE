@@ -46,4 +46,6 @@ public class PayrollDetail
 	public Payroll Payroll { get; set; }
 
 	public Employee Employee { get; set; }
+
+	public List<PayrollDetailAllowance> Allowances { get; set; } = new();
 }

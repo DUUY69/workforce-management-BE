@@ -43,4 +43,6 @@ public class CreateEmployeeDto
 	public decimal? Coefficient { get; set; }
 
 	public int? SalaryGradeId { get; set; }
+
+    public string? SalaryProposalReason { get; set; }
 }

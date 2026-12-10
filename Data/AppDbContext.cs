@@ -11,6 +11,8 @@ public class AppDbContext : DbContext
 
 	public DbSet<Store> Stores => Set<Store>();
 
+	public DbSet<StoreManager> StoreManagers => Set<StoreManager>();
+
 	public DbSet<EmployeeStore> EmployeeStores => Set<EmployeeStore>();
 
 	public DbSet<Shift> Shifts => Set<Shift>();
@@ -19,11 +21,17 @@ public class AppDbContext : DbContext
 
 	public DbSet<Attendance> Attendances => Set<Attendance>();
 
+	public DbSet<AttendanceAdjustmentRequest> AttendanceAdjustmentRequests => Set<AttendanceAdjustmentRequest>();
+
 	public DbSet<SalaryCoefficient> SalaryCoefficients => Set<SalaryCoefficient>();
+
+    public DbSet<SalaryChangeRequest> SalaryChangeRequests => Set<SalaryChangeRequest>();
 
 	public DbSet<Payroll> Payrolls => Set<Payroll>();
 
 	public DbSet<PayrollDetail> PayrollDetails => Set<PayrollDetail>();
+
+	public DbSet<PayrollDetailAllowance> PayrollDetailAllowances => Set<PayrollDetailAllowance>();
 
 	public DbSet<PayrollAuditLog> PayrollAuditLogs => Set<PayrollAuditLog>();
 
@@ -78,6 +86,58 @@ public class AppDbContext : DbContext
 
 	protected override void OnModelCreating(ModelBuilder mb)
 	{
+        mb.Entity<AttendanceAdjustmentRequest>(e =>
+        {
+            e.ToTable("AttendanceAdjustmentRequests", t => {
+                t.HasCheckConstraint("CK_AttendanceAdjustmentRequests_Type", "\"RequestType\" IN ('ManualRecord', 'EditTime')");
+                t.HasCheckConstraint("CK_AttendanceAdjustmentRequests_Status", "\"Status\" IN ('Pending', 'Approved', 'Rejected')");
+            });
+            e.Property(r => r.RequestType).HasMaxLength(20);
+            e.Property(r => r.Status).HasMaxLength(20);
+            e.Property(r => r.OriginalReviewStatus).HasMaxLength(20);
+            e.Property(r => r.Reason).HasMaxLength(2000);
+            e.Property(r => r.ReviewNote).HasMaxLength(2000);
+            e.HasIndex(r => new { r.Status, r.RequestedAt, r.Id });
+            e.HasIndex(r => new { r.StoreId, r.WorkDate, r.Status });
+            e.HasIndex(r => new { r.EmployeeId, r.WorkDate });
+            e.HasIndex(r => r.AttendanceId);
+            e.HasOne(r => r.Employee).WithMany().HasForeignKey(r => r.EmployeeId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(r => r.Store).WithMany().HasForeignKey(r => r.StoreId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(r => r.RequestedBy).WithMany().HasForeignKey(r => r.RequestedByUserId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(r => r.ReviewedBy).WithMany().HasForeignKey(r => r.ReviewedByUserId).OnDelete(DeleteBehavior.Restrict);
+        });
+        mb.Entity<SalaryChangeRequest>(e =>
+        {
+            e.ToTable("SalaryChangeRequests", t => {
+                t.HasCheckConstraint("CK_SalaryChangeRequests_State", "(\"Status\" = 'Pending' AND \"ReviewedByUserId\" IS NULL AND \"ReviewedAt\" IS NULL AND \"AppliedSalaryCoefficientId\" IS NULL AND \"RejectionReason\" IS NULL) OR (\"Status\" = 'Approved' AND \"ReviewedByUserId\" IS NOT NULL AND \"ReviewedAt\" IS NOT NULL AND \"AppliedSalaryCoefficientId\" IS NOT NULL AND \"RejectionReason\" IS NULL) OR (\"Status\" = 'Rejected' AND \"ReviewedByUserId\" IS NOT NULL AND \"ReviewedAt\" IS NOT NULL AND \"AppliedSalaryCoefficientId\" IS NULL AND \"RejectionReason\" IS NOT NULL)");
+                t.HasCheckConstraint("CK_SalaryChangeRequests_Kind", "\"Kind\" IN ('Initial', 'Raise')");
+            });
+            e.Property(r => r.Kind).HasMaxLength(10);
+            e.Property(r => r.Status).HasMaxLength(10);
+            e.Property(r => r.GradeCodeSnapshot).HasMaxLength(100);
+            e.Property(r => r.BaselineFingerprint).HasMaxLength(64);
+            e.Property(r => r.ProposedSalaryType).HasMaxLength(20);
+            e.Property(r => r.PreviousSalaryType).HasMaxLength(20);
+            e.Property(r => r.Reason).HasMaxLength(2000);
+            e.Property(r => r.RejectionReason).HasMaxLength(2000);
+            e.Property(r => r.ProposedBaseSalaryPerHour).HasPrecision(18, 2);
+            e.Property(r => r.PreviousBaseSalaryPerHour).HasPrecision(18, 2);
+            e.Property(r => r.ProposedCoefficient).HasPrecision(18, 4);
+            e.Property(r => r.PreviousCoefficient).HasPrecision(18, 4);
+            e.Property(r => r.MinWorkedHoursSnapshot).HasPrecision(18, 4);
+            e.Property(r => r.WorkedHoursAtSubmission).HasPrecision(18, 4);
+            e.HasIndex(r => new { r.RequestedByUserId, r.ClientRequestId }).IsUnique();
+            e.HasIndex(r => r.EmployeeId).IsUnique().HasFilter("\"Status\" = 'Pending'");
+            e.HasIndex(r => new { r.Status, r.RequestedAt, r.Id });
+            e.HasIndex(r => new { r.EmployeeId, r.RequestedAt });
+            e.HasOne(r => r.Employee).WithMany().HasForeignKey(r => r.EmployeeId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(r => r.Store).WithMany().HasForeignKey(r => r.StoreIdAtSubmission).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(r => r.SalaryGrade).WithMany().HasForeignKey(r => r.SalaryGradeId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(r => r.RequestedBy).WithMany().HasForeignKey(r => r.RequestedByUserId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(r => r.ReviewedBy).WithMany().HasForeignKey(r => r.ReviewedByUserId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne(r => r.AppliedSalaryCoefficient).WithMany().HasForeignKey(r => r.AppliedSalaryCoefficientId).OnDelete(DeleteBehavior.Restrict);
+        });
+        mb.Entity<SalaryCoefficient>().HasIndex(s => new { s.EmployeeId, s.EffectiveFrom }).IsUnique();
 		mb.Entity<User>().ToTable("Users");
 		mb.Entity<Employee>().ToTable("Employees");
 		mb.Entity<EmployeeStore>().ToTable("EmployeeStores");
@@ -172,7 +232,17 @@ public class AppDbContext : DbContext
 			e.ToTable("Stores");
 			e.HasOne((Store x) => x.Manager).WithMany().HasForeignKey((Store x) => x.ManagerEmployeeId)
 				.IsRequired(required: false);
-			e.HasIndex((Store x) => x.ManagerEmployeeId).IsUnique().HasFilter("[ManagerEmployeeId] IS NOT NULL");
+			e.HasIndex((Store x) => x.ManagerEmployeeId);
+		});
+		mb.Entity(delegate(EntityTypeBuilder<StoreManager> e)
+		{
+			e.ToTable("StoreManagers");
+			e.HasKey((StoreManager x) => new { x.StoreId, x.EmployeeId });
+			e.HasIndex((StoreManager x) => x.EmployeeId);
+			e.HasOne((StoreManager x) => x.Store).WithMany((Store x) => x.StoreManagers).HasForeignKey((StoreManager x) => x.StoreId)
+				.OnDelete(DeleteBehavior.Cascade);
+			e.HasOne((StoreManager x) => x.Employee).WithMany().HasForeignKey((StoreManager x) => x.EmployeeId)
+				.OnDelete(DeleteBehavior.Cascade);
 		});
 		mb.Entity(delegate(EntityTypeBuilder<EmployeeStore> e)
 		{
@@ -235,6 +305,12 @@ public class AppDbContext : DbContext
 			e.HasOne((PayrollDetail x) => x.Payroll).WithMany((Payroll x) => x.Details).HasForeignKey((PayrollDetail x) => x.PayrollId);
 			e.HasOne((PayrollDetail x) => x.Employee).WithMany((Employee x) => x.PayrollDetails).HasForeignKey((PayrollDetail x) => x.EmployeeId)
 				.OnDelete(DeleteBehavior.Restrict);
+		});
+		mb.Entity(delegate(EntityTypeBuilder<PayrollDetailAllowance> e)
+		{
+			e.ToTable("PayrollDetailAllowances");
+			e.HasOne((PayrollDetailAllowance x) => x.PayrollDetail).WithMany((PayrollDetail x) => x.Allowances).HasForeignKey((PayrollDetailAllowance x) => x.PayrollDetailId)
+				.OnDelete(DeleteBehavior.Cascade);
 		});
 		mb.Entity(delegate(EntityTypeBuilder<Payment> e)
 		{

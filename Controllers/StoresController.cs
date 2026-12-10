@@ -92,12 +92,36 @@ public class StoresController : ControllerBase
 				EmployeeCount = s.EmployeeStores.Count,
 				StandardWorkHoursPerDay = s.StandardWorkHoursPerDay,
 				OvertimeRateMultiplier = s.OvertimeRateMultiplier,
-				RequiredStaffPerDay = s.RequiredStaffPerDay
+				RequiredStaffPerDay = s.RequiredStaffPerDay,
+				QrSecretKey = s.QrSecretKey
 			}).ToListAsync()));
 	}
 
 	private static StoreDto MapStore(Store s, int employeeCount)
 	{
+		List<StoreManagerSummaryDto> managers = s.StoreManagers
+			.Where(sm => sm.Employee != null)
+			.GroupBy(sm => sm.EmployeeId)
+			.Select(g => g.First().Employee!)
+			.OrderBy(e => e.FullName)
+			.Select(e => new StoreManagerSummaryDto
+			{
+				EmployeeId = e.Id,
+				FullName = e.FullName,
+				EmployeeCode = e.EmployeeCode
+			})
+			.ToList();
+
+		if (managers.Count == 0 && s.Manager != null)
+		{
+			managers.Add(new StoreManagerSummaryDto
+			{
+				EmployeeId = s.Manager.Id,
+				FullName = s.Manager.FullName,
+				EmployeeCode = s.Manager.EmployeeCode
+			});
+		}
+
 		return new StoreDto
 		{
 			Id = s.Id,
@@ -111,17 +135,17 @@ public class StoresController : ControllerBase
 			StandardWorkHoursPerDay = s.StandardWorkHoursPerDay,
 			OvertimeRateMultiplier = s.OvertimeRateMultiplier,
 			RequiredStaffPerDay = ((s.RequiredStaffPerDay > 0) ? s.RequiredStaffPerDay : 5),
-			ManagerEmployeeId = s.ManagerEmployeeId,
-			ManagerName = s.Manager?.FullName,
-			ManagerCode = s.Manager?.EmployeeCode,
+			ManagerEmployeeId = managers.FirstOrDefault()?.EmployeeId ?? s.ManagerEmployeeId,
+			ManagerName = managers.Count > 0 ? string.Join(", ", managers.Select(m => m.FullName)) : s.Manager?.FullName,
+			ManagerCode = managers.Count == 1 ? managers[0].EmployeeCode : (managers.Count == 0 ? s.Manager?.EmployeeCode : null),
+			ManagerEmployeeIds = managers.Select(m => m.EmployeeId).ToList(),
+			Managers = managers,
 			CheckinCameraRtsp = s.CheckinCameraRtsp,
 			CheckinCameraEnabled = s.CheckinCameraEnabled,
-			CheckinRoi = s.CheckinRoi
+			CheckinRoi = s.CheckinRoi,
+			QrSecretKey = s.QrSecretKey
 		};
 	}
-
-	private Task<string?> AssignManagerAsync(Store store, int? managerEmployeeId)
-		=> StoreManagerSync.AssignManagerAsync(_db, store, managerEmployeeId);
 
 	[HttpGet]
 	public async Task<IActionResult> GetAll()
@@ -132,7 +156,11 @@ public class StoresController : ControllerBase
 		{
 			return Ok(ApiResponse<List<StoreDto>>.Ok(new List<StoreDto>()));
 		}
-		IQueryable<Store> source = _db.Stores.Include((Store store) => store.Manager).AsQueryable();
+		IQueryable<Store> source = _db.Stores
+			.Include((Store store) => store.Manager)
+			.Include((Store store) => store.StoreManagers)
+				.ThenInclude((StoreManager sm) => sm.Employee)
+			.AsQueryable();
 		if (storeIds != null)
 		{
 			source = source.Where((Store store) => storeIds.Contains(store.Id));
@@ -162,7 +190,11 @@ public class StoresController : ControllerBase
 		{
 			return StatusCode(403, ApiResponse.Fail("Không có quyền xem cửa hàng này."));
 		}
-		Store s = await _db.Stores.Include((Store x) => x.Manager).FirstOrDefaultAsync((Store x) => x.Id == id);
+		Store s = await _db.Stores
+			.Include((Store x) => x.Manager)
+			.Include((Store x) => x.StoreManagers)
+				.ThenInclude((StoreManager sm) => sm.Employee)
+			.FirstOrDefaultAsync((Store x) => x.Id == id);
 		if (s == null)
 		{
 			return NotFound(ApiResponse.Fail("Không tìm thấy cửa hàng."));
@@ -178,6 +210,19 @@ public class StoresController : ControllerBase
 		{
 			return BadRequest(ApiResponse.Fail("Tên cửa hàng không được để trống."));
 		}
+
+		List<int> requestedManagerIds = dto.ManagerEmployeeIds != null
+			? dto.ManagerEmployeeIds.Distinct().ToList()
+			: (dto.ManagerEmployeeId.HasValue ? new List<int> { dto.ManagerEmployeeId.Value } : new List<int>());
+		if (requestedManagerIds.Count > 0)
+		{
+			var (_, managerError) = await StoreManagerSync.ValidateManagersAsync(_db, requestedManagerIds);
+			if (managerError != null)
+			{
+				return BadRequest(ApiResponse.Fail(managerError));
+			}
+		}
+
 		Store store = new Store
 		{
 			Name = dto.Name.Trim(),
@@ -186,21 +231,28 @@ public class StoresController : ControllerBase
 			Brand = (string.IsNullOrWhiteSpace(dto.Brand) ? null : dto.Brand.Trim()),
 			Area = (string.IsNullOrWhiteSpace(dto.Area) ? null : dto.Area.Trim()),
 			StandardWorkHoursPerDay = ((dto.StandardWorkHoursPerDay > (decimal?)0m) ? dto.StandardWorkHoursPerDay.Value : 8m),
-			OvertimeRateMultiplier = ((dto.OvertimeRateMultiplier > (decimal?)0m) ? dto.OvertimeRateMultiplier.Value : 1.5m)
+			OvertimeRateMultiplier = ((dto.OvertimeRateMultiplier > (decimal?)0m) ? dto.OvertimeRateMultiplier.Value : 1.5m),
+			QrSecretKey = StoreQrSchemaEnsure.GenerateStoreKey()
 		};
+
+		await using var transaction = await _db.Database.BeginTransactionAsync();
 		_db.Stores.Add(store);
 		await _db.SaveChangesAsync();
-		if (dto.ManagerEmployeeId.HasValue)
+
+		if (requestedManagerIds.Count > 0)
 		{
-			string text = await AssignManagerAsync(store, dto.ManagerEmployeeId);
-			if (text != null)
+			string? assignErr = await StoreManagerSync.SetStoreManagersAsync(_db, store, requestedManagerIds);
+			if (assignErr != null)
 			{
-				return BadRequest(ApiResponse.Fail(text));
+				return BadRequest(ApiResponse.Fail(assignErr));
 			}
 			store.UpdatedAt = DateTime.UtcNow;
 			await _db.SaveChangesAsync();
 		}
+
+		await transaction.CommitAsync();
 		await _db.Entry(store).Reference((Store s) => s.Manager).LoadAsync();
+		await _db.Entry(store).Collection((Store s) => s.StoreManagers).Query().Include(sm => sm.Employee).LoadAsync();
 		return Ok(ApiResponse<StoreDto>.Ok(MapStore(store, 0), "Tạo cửa hàng thành công."));
 	}
 
@@ -208,7 +260,9 @@ public class StoresController : ControllerBase
 	[Authorize(Roles = "Admin")]
 	public async Task<IActionResult> Update(int id, [FromBody] UpdateStoreDto dto)
 	{
-		Store store = await _db.Stores.FindAsync(id);
+		Store store = await _db.Stores
+			.Include(s => s.StoreManagers)
+			.FirstOrDefaultAsync(s => s.Id == id);
 		if (store == null)
 		{
 			return NotFound(ApiResponse.Fail("Không tìm thấy cửa hàng."));
@@ -238,14 +292,208 @@ public class StoresController : ControllerBase
 		{
 			store.CheckinRoi = string.IsNullOrWhiteSpace(dto.CheckinRoi) ? null : dto.CheckinRoi.Trim();
 		}
-		string text = await AssignManagerAsync(store, dto.ManagerEmployeeId);
-		if (text != null)
+
+		if (dto.ManagerEmployeeIds != null)
 		{
-			return BadRequest(ApiResponse.Fail(text));
+			string? err = await StoreManagerSync.SetStoreManagersAsync(_db, store, dto.ManagerEmployeeIds);
+			if (err != null)
+			{
+				return BadRequest(ApiResponse.Fail(err));
+			}
 		}
+		else if (dto.ManagerEmployeeId != store.ManagerEmployeeId)
+		{
+			IEnumerable<int> fallbackIds = dto.ManagerEmployeeId.HasValue
+				? new[] { dto.ManagerEmployeeId.Value }
+				: Array.Empty<int>();
+			string? err = await StoreManagerSync.SetStoreManagersAsync(_db, store, fallbackIds);
+			if (err != null)
+			{
+				return BadRequest(ApiResponse.Fail(err));
+			}
+		}
+
 		store.UpdatedAt = DateTime.UtcNow;
 		await _db.SaveChangesAsync();
 		return Ok(ApiResponse.Ok("Cập nhật thành công."));
+	}
+
+	[HttpPut("bulk-manager")]
+	[Authorize(Roles = "Admin")]
+	public async Task<IActionResult> BulkAssignManager([FromBody] BulkAssignStoreManagerDto dto)
+	{
+		if (dto == null || dto.StoreIds == null || dto.StoreIds.Count == 0)
+		{
+			return BadRequest(ApiResponse.Fail("Vui lòng chọn ít nhất một cửa hàng."));
+		}
+
+		List<int> storeIds = dto.StoreIds.Distinct().ToList();
+		if (storeIds.Count != dto.StoreIds.Count || storeIds.Any(id => id <= 0))
+		{
+			return BadRequest(ApiResponse.Fail("Danh sách cửa hàng không hợp lệ."));
+		}
+
+		List<int> rawManagerIds = dto.ManagerEmployeeIds != null
+			? dto.ManagerEmployeeIds.Distinct().ToList()
+			: (dto.ManagerEmployeeId.HasValue ? new List<int> { dto.ManagerEmployeeId.Value } : new List<int>());
+		if (rawManagerIds.Any(id => id <= 0))
+		{
+			return BadRequest(ApiResponse.Fail("Mã nhân viên quản lý không hợp lệ."));
+		}
+		List<int> targetManagerIds = rawManagerIds;
+
+		string mode = (dto.Mode ?? "").Trim().ToLowerInvariant();
+		if (string.IsNullOrEmpty(mode))
+		{
+			mode = targetManagerIds.Count > 0 ? "add" : "clear";
+		}
+
+		if (mode is not ("add" or "replace" or "remove" or "clear"))
+		{
+			return BadRequest(ApiResponse.Fail("Chế độ phân công không hợp lệ."));
+		}
+		if (mode != "clear" && targetManagerIds.Count == 0)
+		{
+			return BadRequest(ApiResponse.Fail("Vui lòng chọn ít nhất một quản lý."));
+		}
+
+		List<Store> stores = await _db.Stores
+			.Include(s => s.StoreManagers)
+			.Where(s => storeIds.Contains(s.Id))
+			.ToListAsync();
+		if (stores.Count != storeIds.Count)
+		{
+			List<int> missingIds = storeIds.Except(stores.Select(s => s.Id)).ToList();
+			return NotFound(ApiResponse.Fail($"Không tìm thấy cửa hàng: {string.Join(", ", missingIds)}."));
+		}
+
+		List<Employee> targetManagers = new List<Employee>();
+		if (mode is "add" or "replace")
+		{
+			var (validated, err) = await StoreManagerSync.ValidateManagersAsync(_db, targetManagerIds);
+			if (err != null)
+			{
+				return BadRequest(ApiResponse.Fail(err));
+			}
+			targetManagers = validated;
+		}
+		else if (mode == "remove")
+		{
+			targetManagers = await _db.Employees.Where(e => targetManagerIds.Contains(e.Id)).ToListAsync();
+		}
+
+		await using var transaction = await _db.Database.BeginTransactionAsync();
+		DateTime now = DateTime.UtcNow;
+
+		if (mode == "add")
+		{
+			var (_, err) = await StoreManagerSync.AddManagersToStoresAsync(_db, stores, targetManagerIds);
+			if (err != null)
+			{
+				return BadRequest(ApiResponse.Fail(err));
+			}
+		}
+		else if (mode == "replace")
+		{
+			foreach (Store store in stores)
+			{
+				string? err = await StoreManagerSync.SetStoreManagersAsync(_db, store, targetManagerIds);
+				if (err != null)
+				{
+					return BadRequest(ApiResponse.Fail(err));
+				}
+				store.UpdatedAt = now;
+			}
+		}
+		else if (mode == "remove")
+		{
+			await StoreManagerSync.RemoveManagersFromStoresAsync(_db, stores, targetManagerIds);
+		}
+		else
+		{
+			await StoreManagerSync.ClearStoresManagersAsync(_db, stores);
+		}
+
+		await _db.SaveChangesAsync();
+		await transaction.CommitAsync();
+
+		string managerName = mode == "clear"
+			? "Không có quản lý"
+			: (targetManagers.Count > 0 ? string.Join(", ", targetManagers.Select(m => m.FullName)) : "Quản lý");
+
+		string message = mode switch
+		{
+			"add" => $"Đã thêm {managerName} quản lý {stores.Count} cửa hàng.",
+			"replace" => $"Đã đặt {managerName} làm quản lý cho {stores.Count} cửa hàng.",
+			"remove" => $"Đã gỡ {managerName} khỏi {stores.Count} cửa hàng.",
+			_ => $"Đã bỏ phân công toàn bộ quản lý cho {stores.Count} cửa hàng."
+		};
+
+		int? firstManagerId = mode == "clear" || targetManagerIds.Count == 0 ? null : targetManagerIds[0];
+
+		return Ok(ApiResponse<object>.Ok(new
+		{
+			updatedCount = stores.Count,
+			mode,
+			managerEmployeeId = firstManagerId,
+			managerEmployeeIds = mode == "clear" ? new List<int>() : targetManagerIds,
+			managerName
+		}, message));
+	}
+
+	[HttpGet("managers/{employeeId:int}/stores")]
+	[Authorize(Roles = "Admin")]
+	public async Task<IActionResult> GetManagerStores(int employeeId)
+	{
+		if (employeeId <= 0)
+		{
+			return BadRequest(ApiResponse.Fail("Mã nhân viên không hợp lệ."));
+		}
+
+		List<int> storeIds = await _db.Stores
+			.Where(s => s.StoreManagers.Any(sm => sm.EmployeeId == employeeId) || s.ManagerEmployeeId == employeeId)
+			.Select(s => s.Id)
+			.Distinct()
+			.OrderBy(id => id)
+			.ToListAsync();
+
+		return Ok(ApiResponse<object>.Ok(new
+		{
+			employeeId,
+			storeIds
+		}));
+	}
+
+	[HttpPut("managers/{employeeId:int}/stores")]
+	[Authorize(Roles = "Admin")]
+	public async Task<IActionResult> SetManagerStores(int employeeId, [FromBody] SetManagerStoresDto dto)
+	{
+		if (dto == null)
+		{
+			return BadRequest(ApiResponse.Fail("Dữ liệu không hợp lệ."));
+		}
+
+		await using var transaction = await _db.Database.BeginTransactionAsync();
+		var (manager, managedCount, error) = await StoreManagerSync.SetManagerStoresAsync(_db, employeeId, dto.StoreIds ?? new List<int>());
+		if (error != null)
+		{
+			return BadRequest(ApiResponse.Fail(error));
+		}
+
+		await _db.SaveChangesAsync();
+		await transaction.CommitAsync();
+
+		List<int> distinctIds = (dto.StoreIds ?? new List<int>()).Distinct().ToList();
+		string message = managedCount > 0
+			? $"Đã cập nhật {managedCount} cửa hàng phụ trách cho {manager!.FullName}."
+			: $"Đã gỡ quyền phụ trách cửa hàng của {manager!.FullName}.";
+
+		return Ok(ApiResponse<object>.Ok(new
+		{
+			employeeId,
+			storeIds = distinctIds,
+			managedCount
+		}, message));
 	}
 
 	[HttpPatch("{id:int}/toggle-active")]
@@ -308,13 +556,28 @@ public class StoresController : ControllerBase
 		{
 			return NotFound(ApiResponse.Fail("Không tìm thấy."));
 		}
-		Store store = await _db.Stores.FindAsync(id);
-		if (store != null && store.ManagerEmployeeId == employeeId)
-		{
-			store.ManagerEmployeeId = null;
-		}
 		_db.EmployeeStores.Remove(es);
 		await _db.SaveChangesAsync();
 		return Ok(ApiResponse.Ok("Đã gỡ nhân viên."));
+	}
+
+	[HttpPost("{id:int}/regenerate-qr-key")]
+	[Authorize(Roles = "Admin,Manager")]
+	public async Task<IActionResult> RegenerateQrKey(int id)
+	{
+		UserStoreScope userStoreScope = new UserStoreScope(_db, base.User);
+		if (!(await userStoreScope.CanAccessStoreAsync(id)))
+		{
+			return StatusCode(403, ApiResponse.Fail("Không có quyền thao tác cửa hàng này."));
+		}
+		Store store = await _db.Stores.FindAsync(id);
+		if (store == null)
+		{
+			return NotFound(ApiResponse.Fail("Không tìm thấy cửa hàng."));
+		}
+		store.QrSecretKey = StoreQrSchemaEnsure.GenerateStoreKey();
+		store.UpdatedAt = DateTime.UtcNow;
+		await _db.SaveChangesAsync();
+		return Ok(ApiResponse<string>.Ok(store.QrSecretKey, "Đã tạo mã Store Key mới cho POS."));
 	}
 }

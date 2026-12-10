@@ -14,6 +14,8 @@ public class PayrollDto
 
 	public int Year { get; set; }
 
+	public int StandardWorkDays { get; set; }
+
 	public string Status { get; set; } = "";
 
 	public decimal TotalAmount { get; set; }

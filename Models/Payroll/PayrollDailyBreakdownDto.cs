@@ -20,6 +20,8 @@ public class PayrollDailyBreakdownDto
 
 	public decimal HoursPerCong { get; set; } = 8m;
 
+	public int StandardWorkDays { get; set; }
+
 	public List<PayrollDailyRowDto> Days { get; set; } = new();
 
 	public decimal TotalHours { get; set; }

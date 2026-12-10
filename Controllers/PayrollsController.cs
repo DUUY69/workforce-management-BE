@@ -308,6 +308,7 @@ public class PayrollsController : ControllerBase
 			await _svc.UpdateDetailAsync(id, detailId, dto, CurrentUserId, IsAdmin);
 			return Ok(ApiResponse.Ok("Cập nhật thành công."));
 		}
+        catch (SalaryChangeException) { throw; }
 		catch (Exception ex)
 		{
 			return BadRequest(ApiResponse.Fail(ex.Message));
@@ -377,6 +378,17 @@ public class PayrollsController : ControllerBase
 			Note = d.Note,
 			EmployeeConfirmStatus = string.IsNullOrWhiteSpace(d.EmployeeConfirmStatus) ? "None" : d.EmployeeConfirmStatus,
 			EmployeeConfirmedAt = d.EmployeeConfirmedAt?.ToString("yyyy-MM-dd HH:mm"),
+			Allowances = (d.Allowances ?? new List<Data.PayrollDetailAllowance>()).Select(a => new PayrollDetailAllowanceDto
+			{
+				Id = a.Id,
+				Code = a.Code,
+				Name = a.Name,
+				CalculationType = a.CalculationType,
+				Quantity = a.Quantity,
+				UnitPrice = a.UnitPrice,
+				Amount = a.Amount,
+				Note = a.Note
+			}).ToList()
 		};
 	}
 }

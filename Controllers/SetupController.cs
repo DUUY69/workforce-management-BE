@@ -44,6 +44,7 @@ public class SetupController : ControllerBase
 	}
 
 	[HttpPost("reset-demo-passwords")]
+    [Authorize(Roles = "Admin")]
 	public async Task<IActionResult> ResetDemoPasswords()
 	{
 		List<string> updated = new List<string>();
@@ -60,6 +61,7 @@ public class SetupController : ControllerBase
 	}
 
 	[HttpPost("reset-all-passwords")]
+    [Authorize(Roles = "Admin")]
 	public async Task<IActionResult> ResetAllPasswords([FromBody] ResetAllPasswordsDto dto)
 	{
 		if (string.IsNullOrWhiteSpace(dto.Password) || dto.Password.Length < 4)
@@ -73,10 +75,11 @@ public class SetupController : ControllerBase
 			item.PasswordHash = hash;
 		}
 		await _db.SaveChangesAsync();
-		return Ok(ApiResponse.Ok($"Đã đổi mật khẩu {users.Count} user thành '{dto.Password}'."));
+		return Ok(ApiResponse.Ok($"Đã đổi mật khẩu {users.Count} user."));
 	}
 
 	[HttpPost("admin")]
+    [Authorize(Roles = "Admin")]
 	public async Task<IActionResult> CreateAdmin([FromBody] CreateAdminDto dto)
 	{
 		if (await _db.Users.AnyAsync((User u) => u.Role == "Admin"))

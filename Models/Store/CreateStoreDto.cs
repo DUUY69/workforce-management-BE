@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+
 namespace WorkforceManagement.Api.Models.Store;
 
 public class CreateStoreDto
@@ -17,4 +19,6 @@ public class CreateStoreDto
 	public decimal? OvertimeRateMultiplier { get; set; }
 
 	public int? ManagerEmployeeId { get; set; }
+
+	public List<int>? ManagerEmployeeIds { get; set; }
 }

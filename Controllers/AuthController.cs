@@ -54,6 +54,30 @@ public class AuthController : ControllerBase
 		return Ok(ApiResponse.Ok("Đăng xuất thành công."));
 	}
 
+	[HttpPost("change-password")]
+	[Authorize]
+	public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordRequest req)
+	{
+		string? idClaim = base.User.FindFirstValue("http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier");
+		if (!int.TryParse(idClaim, out int userId) || userId <= 0)
+		{
+			return Unauthorized(ApiResponse.Fail("Phiên đăng nhập không hợp lệ."));
+		}
+		var (ok, error, accessToken, refreshToken) = await _auth.ChangePasswordAsync(
+			userId,
+			req?.CurrentPassword ?? "",
+			req?.NewPassword ?? "");
+		if (!ok)
+		{
+			return BadRequest(ApiResponse.Fail(error ?? "Không thể đổi mật khẩu."));
+		}
+		return Ok(ApiResponse<object>.Ok(new
+		{
+			accessToken = accessToken,
+			refreshToken = refreshToken
+		}, "Đổi mật khẩu thành công."));
+	}
+
 	[HttpGet("me")]
 	[Authorize]
 	public async Task<IActionResult> Me([FromServices] AppDbContext db)

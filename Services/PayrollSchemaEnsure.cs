@@ -73,6 +73,38 @@ IF COL_LENGTH('dbo.PayrollDetails', 'WorkedHours') IS NOT NULL
 BEGIN
     ALTER TABLE dbo.PayrollDetails ALTER COLUMN WorkedHours DECIMAL(12,6) NOT NULL;
 END
+
+IF NOT EXISTS (SELECT * FROM sys.objects WHERE name = N'PayrollDetailAllowances' AND type = N'U')
+BEGIN
+    CREATE TABLE dbo.PayrollDetailAllowances (
+        Id INT IDENTITY(1,1) PRIMARY KEY,
+        PayrollDetailId INT NOT NULL REFERENCES dbo.PayrollDetails(Id) ON DELETE CASCADE,
+        Code NVARCHAR(50) NOT NULL DEFAULT 'DELIVERY',
+        Name NVARCHAR(100) NOT NULL DEFAULT N'Giao hàng',
+        CalculationType NVARCHAR(20) NOT NULL DEFAULT 'PerUnit',
+        Quantity DECIMAL(10,2) NOT NULL DEFAULT 0,
+        UnitPrice DECIMAL(18,2) NOT NULL DEFAULT 8000,
+        Amount DECIMAL(18,2) NOT NULL DEFAULT 0,
+        Note NVARCHAR(500) NULL,
+        CreatedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+        UpdatedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
+    );
+    CREATE INDEX IX_PayrollDetailAllowances_PayrollDetailId ON dbo.PayrollDetailAllowances(PayrollDetailId);
+END
+
+IF NOT EXISTS (SELECT * FROM sys.objects WHERE name = N'Holidays' AND type = N'U')
+BEGIN
+    CREATE TABLE dbo.Holidays (
+        Id INT IDENTITY(1,1) PRIMARY KEY,
+        [Date] DATE NOT NULL,
+        Name NVARCHAR(200) NOT NULL,
+        Multiplier DECIMAL(4,2) NOT NULL CONSTRAINT DF_Holidays_Multiplier DEFAULT 3.0,
+        IsActive BIT NOT NULL CONSTRAINT DF_Holidays_IsActive DEFAULT 1,
+        CreatedAt DATETIME2 NOT NULL CONSTRAINT DF_Holidays_CreatedAt DEFAULT SYSUTCDATETIME()
+    );
+    CREATE UNIQUE INDEX IX_Holidays_Date ON dbo.Holidays ([Date]);
+END
+
 ");
 		}
 		catch (Exception ex)

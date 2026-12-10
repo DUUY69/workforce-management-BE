@@ -25,6 +25,24 @@ public class ExceptionMiddleware
 		{
 			await _next(context);
 		}
+        catch (WorkforceManagement.Api.Services.SalaryChangeException ex)
+        {
+            context.Response.StatusCode = ex.StatusCode;
+            await context.Response.WriteAsJsonAsync(ApiResponse.Fail(ex.Message));
+        }
+        catch (WorkforceManagement.Api.Services.AttendanceAdjustmentException ex)
+        {
+            context.Response.StatusCode = ex.StatusCode;
+            await context.Response.WriteAsJsonAsync(ApiResponse.Fail(ex.Message));
+        }
+        catch (Microsoft.EntityFrameworkCore.DbUpdateException ex) when (
+            ex.InnerException is Microsoft.Data.SqlClient.SqlException { Number: 2601 or 2627 }
+            || ex.InnerException is Npgsql.PostgresException { SqlState: "23505" })
+        {
+            _logger.LogWarning(ex, "Conflicting concurrent update");
+            context.Response.StatusCode = 409;
+            await context.Response.WriteAsJsonAsync(ApiResponse.Fail("Dữ liệu đã được cập nhật hoặc có yêu cầu trùng. Vui lòng tải lại."));
+        }
 		catch (Exception ex)
 		{
 			_logger.LogError(ex, "Unhandled exception: {Message}", ex.Message);

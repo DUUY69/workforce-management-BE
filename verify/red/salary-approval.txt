@@ -1,0 +1,14 @@
+FAIL salary-approval seeded defect writes SalaryCoefficients while request is Pending; integration invariant caught the mutation.
+PASS Server blocks direct salary writes, Employee role, self proposal
+PASS Setup mutations require Admin, no reset action executed
+PASS Manager duplicate create cannot delete privileged orphan account
+PASS Eligibility, unmapped amount tampering and current month blocked
+Traceback (most recent call last):
+  File "D:\Work\workforce\tests/salary-approval-api.py", line 53, in <module>
+    check('Manager submits Pending without changing salary',r['status']=='Pending' and count()==before)
+    ~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "D:\Work\workforce\tests/salary-approval-api.py", line 22, in check
+    assert condition, name
+           ^^^^^^^^^
+AssertionError: Manager submits Pending without changing salary
+

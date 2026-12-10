@@ -45,11 +45,17 @@ public class PayrollService
 		{
 			throw new InvalidOperationException($"Không có chấm công «Đi làm» đã ra ca tại cửa hàng này trong tháng {req.Month}/{req.Year}.");
 		}
-		List<Employee> employees = await _db.Employees.Where((Employee e) => employeeIds.Contains(e.Id) && e.IsActive).ToListAsync();
+		List<Employee> employees = await _db.Employees
+			.Include(e => e.User)
+			.Where((Employee e) => employeeIds.Contains(e.Id) && e.IsActive)
+			.ToListAsync();
 		List<SalaryCoefficient> coefficients = await (from sc in _db.SalaryCoefficients
 			where employeeIds.Contains(sc.EmployeeId) && sc.EffectiveFrom <= dateFrom
 			orderby sc.EffectiveFrom descending, sc.CreatedAt descending
 			select sc).ToListAsync();
+        var missingSalary = employees.Where(e => !coefficients.Any(c => c.EmployeeId == e.Id)).Select(e => e.EmployeeCode).ToList();
+        if (missingSalary.Count > 0)
+            throw new InvalidOperationException("Nhân viên chưa có mức lương được duyệt cho kỳ này: " + string.Join(", ", missingSalary));
 		Dictionary<int, EmployeeInsurance> insurances = await (from i in _db.EmployeeInsurances.Include((EmployeeInsurance i) => i.InsuranceRate)
 			where employeeIds.Contains(i.EmployeeId)
 			select i).ToDictionaryAsync((EmployeeInsurance i) => i.EmployeeId);
@@ -62,6 +68,27 @@ public class PayrollService
 				Holiday h = g.First();
 				return (h.Multiplier, string.IsNullOrWhiteSpace(h.Name) ? "Ngày lễ" : h.Name);
 			});
+
+		decimal standardCong = PayrollRules.GetStandardWorkDaysInMonth(req.Year, req.Month);
+		DateOnly today = PayrollRules.GetVietnamToday();
+		HashSet<int> managerIds = employees.Where(PayrollRules.IsManager).Select(e => e.Id).ToHashSet();
+		Dictionary<int, HashSet<DateOnly>> managerWorkedHolidaysAnyStore = new();
+		if (managerIds.Count > 0 && holidayMap.Count > 0)
+		{
+			List<DateOnly> holDates = holidayMap.Keys.ToList();
+			var workedHolPairs = await _db.Attendances.AsNoTracking()
+				.Where(a => managerIds.Contains(a.EmployeeId)
+					&& holDates.Contains(a.WorkDate)
+					&& a.Status == "Worked"
+					&& a.ReviewStatus == "Confirmed"
+					&& a.CheckOut != null)
+				.Select(a => new { a.EmployeeId, a.WorkDate })
+				.Distinct()
+				.ToListAsync();
+			managerWorkedHolidaysAnyStore = workedHolPairs
+				.GroupBy(x => x.EmployeeId)
+				.ToDictionary(g => g.Key, g => g.Select(x => x.WorkDate).ToHashSet());
+		}
 
 		// Mỗi lần tính = 1 bản ghi mới (không ghi đè bản cũ).
 		Payroll payroll = new Payroll
@@ -103,17 +130,20 @@ public class PayrollService
 					if (dayHours <= 0m) return 0m;
 					return Math.Min(1m, dayHours / hoursPerCong);
 				});
-			decimal workedDays = Math.Round(cong, 2, MidpointRounding.AwayFromZero);
+			HashSet<DateOnly> workedHolidaysForEmp = managerWorkedHolidaysAnyStore.TryGetValue(emp.Id, out var holSet)
+				? holSet
+				: new HashSet<DateOnly>();
+			var paidHolidayOffs = PayrollRules.GetManagerPaidHolidayOffDates(emp, req.StoreId, holidayMap, workedHolidaysForEmp, today);
+			decimal workedDays = Math.Round(cong + paidHolidayOffs.Count, 2, MidpointRounding.AwayFromZero);
 
 			decimal grossSalary;
 			List<string> noteParts = new List<string>();
 			if (text == "Monthly")
 			{
-				const decimal standardCong = 26m;
 				decimal congForPay = Math.Min(workedDays, standardCong);
 				decimal monthlyPay = num2 * coef;
 				decimal missingCong = Math.Max(0m, standardCong - congForPay);
-				// Đơn giá 1 công thiếu = lương tháng / 26 (chuẩn công), không chia 30.
+				// Đơn giá 1 công thiếu = lương tháng / chuẩn công tháng (tổng ngày trong tháng trừ Chủ nhật).
 				grossSalary = Math.Round(monthlyPay - (monthlyPay / standardCong) * missingCong, 0, MidpointRounding.AwayFromZero);
 				if (grossSalary < 0m) grossSalary = 0m;
 				if (grossSalary > monthlyPay) grossSalary = monthlyPay;
@@ -130,6 +160,10 @@ public class PayrollService
 							noteParts.Add($"Cộng lương ngày lễ «{hol.Name}» {holidayDate:dd/MM}: +{extra:N0}đ (x{hol.Multiplier}, đã cộng vào lương gộp)");
 						}
 					}
+				}
+				foreach (var hol in paidHolidayOffs)
+				{
+					noteParts.Add($"Nghỉ lễ hưởng lương «{hol.Name}» {hol.Date:dd/MM}: +1 công (tính lương như ngày thường)");
 				}
 			}
 			else
@@ -151,6 +185,12 @@ public class PayrollService
 						continue;
 					}
 					grossSalary += h * num2 * coef;
+				}
+				foreach (var hol in paidHolidayOffs)
+				{
+					decimal offDayPay = Math.Round(hoursPerCong * num2 * coef, 0, MidpointRounding.AwayFromZero);
+					grossSalary += offDayPay;
+					noteParts.Add($"Nghỉ lễ hưởng lương «{hol.Name}» {hol.Date:dd/MM}: +{offDayPay:N0}đ (1 ngày chuẩn {hoursPerCong:0.##}h, tính lương như ngày thường)");
 				}
 				// Chỉ làm tròn tiền VND cuối kỳ; giờ/phút giữ nguyên khi nhân.
 				grossSalary = Math.Round(grossSalary, 0, MidpointRounding.AwayFromZero);
@@ -471,7 +511,7 @@ public class PayrollService
 		{
 			throw new InvalidOperationException("Chỉ có thể sửa bảng lương ở trạng thái Draft (Admin được phép sửa mọi trạng thái).");
 		}
-		PayrollDetail payrollDetail = (await _db.PayrollDetails.Include(d => d.Employee).FirstOrDefaultAsync(d => d.Id == detailId))
+		PayrollDetail payrollDetail = (await _db.PayrollDetails.Include(d => d.Employee).Include(d => d.Allowances).FirstOrDefaultAsync(d => d.Id == detailId))
 			?? throw new KeyNotFoundException();
 		if (payrollDetail.PayrollId != payrollId)
 		{
@@ -479,6 +519,8 @@ public class PayrollService
 		}
 
 		List<string> changes = new List<string>();
+        if (!isAdmin && dto.BaseSalaryPerHour.HasValue && dto.BaseSalaryPerHour.Value != payrollDetail.BaseSalaryPerHour)
+            throw new SalaryChangeException(403, "Quản lý không được sửa đơn giá lương. Vui lòng gửi đề xuất bậc lương để Admin duyệt.");
 		bool needsReconfirm = false;
 		string empLabel = payrollDetail.Employee != null
 			? $"{payrollDetail.Employee.FullName} ({payrollDetail.Employee.EmployeeCode})"
@@ -490,7 +532,65 @@ public class PayrollService
 			payrollDetail.Bonus = Math.Max(0m, dto.Bonus.Value);
 			needsReconfirm = true;
 		}
-		if (dto.DeliveryAllowance.HasValue)
+		if (dto.Allowances != null)
+		{
+			_db.PayrollDetailAllowances.RemoveRange(payrollDetail.Allowances);
+			payrollDetail.Allowances.Clear();
+
+			decimal newTotalAllowance = 0m;
+			int totalDeliveryTrips = 0;
+			foreach (var item in dto.Allowances)
+			{
+				var code = string.IsNullOrWhiteSpace(item.Code) ? "DELIVERY" : item.Code.Trim().ToUpperInvariant();
+				var allowance = new PayrollDetailAllowance
+				{
+					PayrollDetailId = detailId,
+					Code = code,
+					Name = string.IsNullOrWhiteSpace(item.Name) ? (code == "DELIVERY" ? "Giao hàng" : "Phụ cấp") : item.Name.Trim(),
+					Note = item.Note,
+					CreatedAt = DateTime.UtcNow,
+					UpdatedAt = DateTime.UtcNow
+				};
+
+				if (code == "DELIVERY")
+				{
+					allowance.CalculationType = "PerUnit";
+					allowance.Quantity = Math.Max(0m, item.Quantity);
+					totalDeliveryTrips += (int)allowance.Quantity;
+					allowance.UnitPrice = isAdmin && item.UnitPrice.HasValue ? Math.Max(0m, item.UnitPrice.Value) : 8000m;
+					allowance.Amount = allowance.Quantity * allowance.UnitPrice;
+				}
+				else
+				{
+					allowance.CalculationType = item.CalculationType ?? "Fixed";
+					allowance.Quantity = Math.Max(0m, item.Quantity);
+					if (allowance.CalculationType == "PerUnit")
+					{
+						allowance.UnitPrice = Math.Max(0m, item.UnitPrice ?? 0m);
+						allowance.Amount = allowance.Quantity * allowance.UnitPrice;
+					}
+					else
+					{
+						allowance.UnitPrice = Math.Max(0m, item.Amount ?? 0m);
+						allowance.Amount = allowance.UnitPrice;
+					}
+				}
+
+				if (allowance.Amount > 0 || allowance.Quantity > 0 || !string.IsNullOrWhiteSpace(allowance.Note))
+				{
+					payrollDetail.Allowances.Add(allowance);
+					newTotalAllowance += allowance.Amount;
+				}
+			}
+
+			if (newTotalAllowance != payrollDetail.DeliveryAllowance)
+			{
+				changes.Add($"phụ cấp {payrollDetail.DeliveryAllowance:N0}→{newTotalAllowance:N0} (ship: {totalDeliveryTrips} lượt)");
+				payrollDetail.DeliveryAllowance = newTotalAllowance;
+				needsReconfirm = true;
+			}
+		}
+		else if (isAdmin && dto.DeliveryAllowance.HasValue)
 		{
 			decimal next = Math.Max(0m, dto.DeliveryAllowance.Value);
 			if (next != payrollDetail.DeliveryAllowance)
@@ -651,7 +751,8 @@ public class PayrollService
 			.Include((Payroll x) => x.ApprovedByUser);
 		if (includeDetails)
 		{
-			q = q.Include((Payroll x) => x.Details).ThenInclude((PayrollDetail d) => d.Employee);
+			q = q.Include((Payroll x) => x.Details).ThenInclude((PayrollDetail d) => d.Employee)
+			     .Include((Payroll x) => x.Details).ThenInclude((PayrollDetail d) => d.Allowances);
 		}
 		return q;
 	}
@@ -713,7 +814,7 @@ public class PayrollService
 	{
 		Payroll payroll = (await _db.Payrolls.Include(p => p.Store).AsNoTracking()
 			.FirstOrDefaultAsync(p => p.Id == payrollId)) ?? throw new KeyNotFoundException("Không tìm thấy bảng lương.");
-		PayrollDetail detail = (await _db.PayrollDetails.Include(d => d.Employee).AsNoTracking()
+		PayrollDetail detail = (await _db.PayrollDetails.Include(d => d.Employee).ThenInclude(e => e!.User).AsNoTracking()
 			.FirstOrDefaultAsync(d => d.Id == detailId && d.PayrollId == payrollId))
 			?? throw new KeyNotFoundException("Không tìm thấy dòng lương.");
 
@@ -753,8 +854,9 @@ public class PayrollService
 		decimal totalHours = 0m;
 		decimal totalCong = 0m;
 		decimal totalPay = 0m;
+		int standardCong = PayrollRules.GetStandardWorkDaysInMonth(payroll.Year, payroll.Month);
 		decimal monthlyPay = rate * coef;
-		decimal dailyMonthlyRate = monthlyPay / 26m;
+		decimal dailyMonthlyRate = monthlyPay / standardCong;
 
 		foreach (Attendance a in rows)
 		{
@@ -794,6 +896,53 @@ public class PayrollService
 			});
 		}
 
+		if (PayrollRules.IsManager(detail.Employee) && holidayMap.Count > 0)
+		{
+			List<DateOnly> holDates = holidayMap.Keys.ToList();
+			HashSet<DateOnly> workedHolDatesAnyStore = (await _db.Attendances.AsNoTracking()
+				.Where(a => a.EmployeeId == detail.EmployeeId
+					&& holDates.Contains(a.WorkDate)
+					&& a.Status == "Worked"
+					&& a.ReviewStatus == "Confirmed"
+					&& a.CheckOut != null)
+				.Select(a => a.WorkDate)
+				.Distinct()
+				.ToListAsync()).ToHashSet();
+
+			var paidHolidayOffs = PayrollRules.GetManagerPaidHolidayOffDates(
+				detail.Employee!,
+				payroll.StoreId,
+				holidayMap,
+				workedHolDatesAnyStore,
+				PayrollRules.GetVietnamToday());
+
+			foreach (var hol in paidHolidayOffs)
+			{
+				decimal pay = string.Equals(salaryType, "Monthly", StringComparison.OrdinalIgnoreCase)
+					? Math.Round(dailyMonthlyRate, 0, MidpointRounding.AwayFromZero)
+					: Math.Round(hoursPerCong * rate * coef, 0, MidpointRounding.AwayFromZero);
+				totalCong += 1m;
+				totalPay += pay;
+				days.Add(new PayrollDailyRowDto
+				{
+					WorkDate = hol.Date.ToString("yyyy-MM-dd"),
+					CheckIn = "Nghỉ lễ",
+					CheckOut = "—",
+					Hours = 0m,
+					Cong = 1m,
+					Pay = pay,
+					HolidayName = hol.Name,
+					HolidayMultiplier = 1m,
+					Note = "Nghỉ lễ hưởng lương (Quản lý)",
+				});
+			}
+
+			if (paidHolidayOffs.Count > 0)
+			{
+				days = days.OrderBy(x => x.WorkDate).ThenBy(x => x.CheckIn).ToList();
+			}
+		}
+
 		return new PayrollDailyBreakdownDto
 		{
 			EmployeeId = detail.EmployeeId,
@@ -805,6 +954,7 @@ public class PayrollService
 			BaseSalaryPerHour = rate,
 			Coefficient = coef,
 			HoursPerCong = hoursPerCong,
+			StandardWorkDays = standardCong,
 			Days = days,
 			TotalHours = totalHours,
 			TotalCong = Math.Round(totalCong, 2, MidpointRounding.AwayFromZero),
@@ -841,6 +991,7 @@ public class PayrollService
 			StoreName = (p.Store?.Name ?? ""),
 			Month = p.Month,
 			Year = p.Year,
+			StandardWorkDays = PayrollRules.GetStandardWorkDaysInMonth(p.Year, p.Month),
 			Status = p.Status,
 			TotalAmount = p.TotalAmount,
 			TotalWorkedHours = (p.Details != null && p.Details.Count > 0) ? p.Details.Sum(d => d.WorkedHours) : 0m,
@@ -879,6 +1030,17 @@ public class PayrollService
 				Note = d.Note,
 				EmployeeConfirmStatus = string.IsNullOrWhiteSpace(d.EmployeeConfirmStatus) ? "None" : d.EmployeeConfirmStatus,
 				EmployeeConfirmedAt = d.EmployeeConfirmedAt?.ToString("yyyy-MM-dd HH:mm"),
+				Allowances = (d.Allowances ?? new List<PayrollDetailAllowance>()).Select(a => new PayrollDetailAllowanceDto
+				{
+					Id = a.Id,
+					Code = a.Code,
+					Name = a.Name,
+					CalculationType = a.CalculationType,
+					Quantity = a.Quantity,
+					UnitPrice = a.UnitPrice,
+					Amount = a.Amount,
+					Note = a.Note
+				}).ToList()
 			}).ToList()
 		};
 	}

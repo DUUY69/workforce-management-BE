@@ -167,7 +167,7 @@ public static class ShiftScheduleService
 					{
 						string text = item.Employee?.User?.Role ?? "Employee";
 						SalaryCoefficient coeff = EffectiveCoefficient(item.Employee?.SalaryCoefficients, d);
-						decimal num2 = EstimateShiftPay(coeff, num, standardHoursPerDay);
+						decimal num2 = EstimateShiftPay(coeff, num, standardHoursPerDay, d);
 						if (text == "Manager")
 						{
 							d3 += num;
@@ -209,7 +209,7 @@ public static class ShiftScheduleService
 			select sc).FirstOrDefault();
 	}
 
-	private static decimal EstimateShiftPay(SalaryCoefficient? coeff, decimal hours, decimal standardHoursPerDay)
+	private static decimal EstimateShiftPay(SalaryCoefficient? coeff, decimal hours, decimal standardHoursPerDay, DateOnly workDate)
 	{
 		if (coeff == null || hours <= 0m)
 		{
@@ -217,7 +217,8 @@ public static class ShiftScheduleService
 		}
 		if (coeff.SalaryType == "Monthly")
 		{
-			decimal num = coeff.BaseSalaryPerHour / 26m;
+			decimal standardCong = PayrollRules.GetStandardWorkDaysInMonth(workDate.Year, workDate.Month);
+			decimal num = coeff.BaseSalaryPerHour / standardCong;
 			return Math.Round(num * hours / standardHoursPerDay, 0);
 		}
 		return Math.Round(hours * coeff.BaseSalaryPerHour * coeff.Coefficient, 0);

@@ -67,11 +67,12 @@ builder.Services.AddAuthorization();
 builder.Services.AddMemoryCache();
 
 // ── CORS ──────────────────────────────────────────────────────────────────────
-var corsOrigins = (builder.Configuration["Cors:Origins"] ?? "http://localhost:5174")
-    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
 builder.Services.AddCors(opt =>
-    opt.AddDefaultPolicy(p => p.WithOrigins(corsOrigins).AllowAnyHeader().AllowAnyMethod()));
+    opt.AddDefaultPolicy(p => p
+        .SetIsOriginAllowed(_ => true)
+        .AllowAnyHeader()
+        .AllowAnyMethod()
+        .AllowCredentials()));
 
 builder.Services.Configure<WfAssistantOpenAiOptions>(
     builder.Configuration.GetSection(WfAssistantOpenAiOptions.SectionName));
@@ -105,6 +106,8 @@ builder.Services.AddScoped<WfAssistantAlertService>();
 builder.Services.AddScoped<WfAssistantHarness>();
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<PayrollService>();
+builder.Services.AddScoped<SalaryChangeRequestService>();
+builder.Services.AddScoped<AttendanceAdjustmentRequestService>();
 builder.Services.AddScoped<EmployeeStorePendingChangeService>();
 builder.Services.AddScoped<RecruitmentEmailService>();
 builder.Services.Configure<SmtpEmailOptions>(builder.Configuration.GetSection(SmtpEmailOptions.SectionName));
@@ -145,6 +148,9 @@ var app = builder.Build();
 await RecruitmentContentSeed.EnsureAsync(app.Services);
 await ApplyFormSchemaSeed.EnsureAsync(app.Services);
 await PayrollSchemaEnsure.EnsureAsync(app.Services);
+await StoreQrSchemaEnsure.EnsureAsync(app.Services);
+await StoreManagerSchemaEnsure.EnsureAsync(app.Services);
+await AttendanceAdjustmentSchemaEnsure.EnsureAsync(app.Services);
 
 // Static files for career uploads
 var webRoot = Path.Combine(app.Environment.ContentRootPath, "wwwroot");

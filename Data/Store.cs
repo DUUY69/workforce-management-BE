@@ -33,6 +33,8 @@ public class Store
 
 	public string? CheckinRoi { get; set; }
 
+	public string? QrSecretKey { get; set; }
+
 	public int? ManagerEmployeeId { get; set; }
 
 	public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
@@ -40,6 +42,8 @@ public class Store
 	public DateTime? UpdatedAt { get; set; }
 
 	public Employee? Manager { get; set; }
+
+	public ICollection<StoreManager> StoreManagers { get; set; } = new List<StoreManager>();
 
 	public ICollection<EmployeeStore> EmployeeStores { get; set; } = new List<EmployeeStore>();
 

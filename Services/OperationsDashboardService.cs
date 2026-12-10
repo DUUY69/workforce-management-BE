@@ -465,7 +465,8 @@ public static class OperationsDashboardService
 		if (string.Equals(salaryCoefficient.SalaryType, "Monthly", StringComparison.OrdinalIgnoreCase))
 		{
 			decimal hoursPerCong = a.Store?.StandardWorkHoursPerDay > 0m ? a.Store.StandardWorkHoursPerDay : 8m;
-			decimal dailyRate = salaryCoefficient.BaseSalaryPerHour / 26m;
+			decimal standardCong = PayrollRules.GetStandardWorkDaysInMonth(a.WorkDate.Year, a.WorkDate.Month);
+			decimal dailyRate = salaryCoefficient.BaseSalaryPerHour / standardCong;
 			return Math.Round(dailyRate * (hours / hoursPerCong) * salaryCoefficient.Coefficient, 0);
 		}
 		return Math.Round(hours * salaryCoefficient.BaseSalaryPerHour * salaryCoefficient.Coefficient, 0);

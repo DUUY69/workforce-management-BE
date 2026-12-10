@@ -1,0 +1,3 @@
+ts	id	event	commit	hash	note	result
+2026-11-30T06:37:35Z	salary-approval	add	5a9e63a	b9ebbe36ab07ff00	Manager proposals and rejections never write salary coefficients; Admin approval is atomic, scoped and idempotent, with exactly one applied salary.	unchecked
+2026-11-30T06:37:35Z	salary-approval	run	5a9e63a	b9ebbe36ab07ff00	exit 0, 34.5 s	holds

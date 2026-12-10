@@ -88,37 +88,50 @@ public static class AttendanceRules
 		return 0m;
 	}
 
+	public static TimeOnly TruncateToMinute(TimeOnly t)
+	{
+		return new TimeOnly(t.Hour, t.Minute);
+	}
+
 	public static TimeOnly EffectiveCheckIn(TimeOnly scheduledStart, TimeOnly actualPunch)
 	{
-		if (!(actualPunch < scheduledStart))
+		TimeOnly start = TruncateToMinute(scheduledStart);
+		TimeOnly actual = TruncateToMinute(actualPunch);
+		if (!(actual < start))
 		{
-			return actualPunch;
+			return actual;
 		}
-		return scheduledStart;
+		return start;
 	}
 
 	public static TimeOnly EffectiveCheckOut(TimeOnly scheduledEnd, TimeOnly actualPunch)
 	{
+		TimeOnly end = TruncateToMinute(scheduledEnd);
+		TimeOnly actual = TruncateToMinute(actualPunch);
 		// Ra trễ hơn ca ĐK → chỉ tính đến giờ kết thúc ca (không vượt ca). QL vẫn có thể sửa tay.
-		if (actualPunch > scheduledEnd)
+		if (actual > end)
 		{
-			return scheduledEnd;
+			return end;
 		}
-		return actualPunch;
+		return actual;
 	}
 
 	public static (TimeOnly CheckIn, TimeOnly CheckOut) ResolveFinalTimes(TimeOnly scheduledStart, TimeOnly scheduledEnd, TimeOnly actualIn, TimeOnly actualOut)
 	{
-		TimeOnly timeOnly = EffectiveCheckIn(scheduledStart, actualIn);
-		TimeOnly timeOnly2 = EffectiveCheckOut(scheduledEnd, actualOut);
+		TimeOnly start = TruncateToMinute(scheduledStart);
+		TimeOnly end = TruncateToMinute(scheduledEnd);
+		TimeOnly actIn = TruncateToMinute(actualIn);
+		TimeOnly actOut = TruncateToMinute(actualOut);
+		TimeOnly timeOnly = EffectiveCheckIn(start, actIn);
+		TimeOnly timeOnly2 = EffectiveCheckOut(end, actOut);
 		if (timeOnly2 <= timeOnly)
 		{
-			timeOnly2 = ((actualOut > timeOnly) ? actualOut : scheduledEnd);
+			timeOnly2 = ((actOut > timeOnly) ? actOut : end);
 			// Vẫn không vượt quá giờ kết thúc ca nếu có thể
-			if (timeOnly2 > scheduledEnd && actualOut <= scheduledEnd)
-				timeOnly2 = scheduledEnd;
-			if (timeOnly2 > scheduledEnd && actualOut > scheduledEnd)
-				timeOnly2 = scheduledEnd;
+			if (timeOnly2 > end && actOut <= end)
+				timeOnly2 = end;
+			if (timeOnly2 > end && actOut > end)
+				timeOnly2 = end;
 		}
 		return (CheckIn: timeOnly, CheckOut: timeOnly2);
 	}

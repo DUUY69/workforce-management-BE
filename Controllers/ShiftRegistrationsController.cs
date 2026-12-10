@@ -514,7 +514,7 @@ public class ShiftRegistrationsController : ControllerBase
         if (reg == null) return NotFound(ApiResponse.Fail("Không tìm thấy đăng ký."));
 
         var scope = new UserStoreScope(_db, User);
-        if (!await scope.CanAccessStoreAsync(reg.StoreId) && !await scope.CanAccessStoreAsync(dto.StoreId))
+        if (!await scope.CanAccessStoreAsync(reg.StoreId))
             return StatusCode(403, ApiResponse.Fail("Không có quyền phân công cửa hàng này."));
 
         if (!TimeOnly.TryParse(dto.StartTime, out var startTime) || !TimeOnly.TryParse(dto.EndTime, out var endTime))
@@ -837,6 +837,40 @@ public class ShiftRegistrationsController : ControllerBase
         if (excludeId.HasValue)
             q = q.Where(r => r.Id != excludeId.Value);
         return await q.FirstOrDefaultAsync();
+    }
+
+    [HttpPost("auto-schedule/preview")]
+    [Authorize(Roles = "Admin,Manager")]
+    public async Task<IActionResult> AutoSchedulePreview([FromBody] AutoScheduleRequestDto dto)
+    {
+        if (dto.StoreId <= 0)
+            return BadRequest(ApiResponse.Fail("StoreId không hợp lệ."));
+
+        if (!DateOnly.TryParse(dto.DateFrom, out var dateFrom) || !DateOnly.TryParse(dto.DateTo, out var dateTo))
+            return BadRequest(ApiResponse.Fail("Khoảng ngày không đúng định dạng yyyy-MM-dd."));
+
+        if (dateFrom > dateTo)
+            return BadRequest(ApiResponse.Fail("Ngày bắt đầu không được lớn hơn ngày kết thúc."));
+
+        var draft = await AutoScheduleService.PreviewDraftAsync(_db, dto.StoreId, dateFrom, dateTo, CurrentUserId);
+        return Ok(ApiResponse<AutoScheduleDraftResult>.Ok(draft, draft.SummaryMessage));
+    }
+
+    [HttpPost("auto-schedule")]
+    [Authorize(Roles = "Admin,Manager")]
+    public async Task<IActionResult> AutoScheduleRun([FromBody] AutoScheduleRequestDto dto)
+    {
+        if (dto.StoreId <= 0)
+            return BadRequest(ApiResponse.Fail("StoreId không hợp lệ."));
+
+        if (!DateOnly.TryParse(dto.DateFrom, out var dateFrom) || !DateOnly.TryParse(dto.DateTo, out var dateTo))
+            return BadRequest(ApiResponse.Fail("Khoảng ngày không đúng định dạng yyyy-MM-dd."));
+
+        if (dateFrom > dateTo)
+            return BadRequest(ApiResponse.Fail("Ngày bắt đầu không được lớn hơn ngày kết thúc."));
+
+        var result = await AutoScheduleService.RunAsync(_db, dto.StoreId, dateFrom, dateTo, CurrentUserId);
+        return Ok(ApiResponse<AutoScheduleResult>.Ok(result, result.Message));
     }
 
     private static ShiftRegistrationDto MapDto(ShiftRegistration r)

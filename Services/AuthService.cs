@@ -89,6 +89,84 @@ public class AuthService
 		}
 	}
 
+	/// <summary>Người dùng tự đổi mật khẩu của chính mình (Admin / Manager / Employee).</summary>
+	public async Task<(bool Ok, string? Error, string? AccessToken, string? RefreshToken)> ChangePasswordAsync(
+		int userId,
+		string currentPassword,
+		string newPassword)
+	{
+		if (string.IsNullOrWhiteSpace(currentPassword))
+		{
+			return (false, "Vui lòng nhập mật khẩu hiện tại.", null, null);
+		}
+		if (string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 6)
+		{
+			return (false, "Mật khẩu mới phải có ít nhất 6 ký tự.", null, null);
+		}
+		if (newPassword == currentPassword)
+		{
+			return (false, "Mật khẩu mới phải khác mật khẩu hiện tại.", null, null);
+		}
+
+		User? user = await _db.Users
+			.Include((User u) => u.Employee)
+			.FirstOrDefaultAsync((User u) => u.Id == userId && u.IsActive);
+		if (user == null)
+		{
+			return (false, "Không tìm thấy tài khoản hoặc tài khoản đã bị khóa.", null, null);
+		}
+		if (!BCrypt.Net.BCrypt.Verify(currentPassword, user.PasswordHash))
+		{
+			return (false, "Mật khẩu hiện tại không đúng.", null, null);
+		}
+
+		user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(newPassword);
+		user.UpdatedAt = DateTime.UtcNow;
+
+		List<RefreshToken> activeTokens = await _db.RefreshTokens
+			.Where((RefreshToken t) => t.UserId == userId && !t.IsRevoked)
+			.ToListAsync();
+		foreach (RefreshToken t in activeTokens)
+		{
+			t.IsRevoked = true;
+		}
+
+		string accessToken = GenerateJwt(user);
+		string refreshToken = await CreateRefreshTokenAsync(user.Id);
+		return (true, null, accessToken, refreshToken);
+	}
+
+	/// <summary>Admin đặt lại mật khẩu cho tài khoản nhân viên / quản lý.</summary>
+	public async Task<(bool Ok, string? Error)> AdminResetEmployeePasswordAsync(int employeeId, string newPassword)
+	{
+		if (string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 6)
+		{
+			return (false, "Mật khẩu mới phải có ít nhất 6 ký tự.");
+		}
+
+		Employee? emp = await _db.Employees
+			.Include((Employee e) => e.User)
+			.FirstOrDefaultAsync((Employee e) => e.Id == employeeId);
+		if (emp?.User == null)
+		{
+			return (false, "Không tìm thấy tài khoản nhân viên.");
+		}
+
+		emp.User.PasswordHash = BCrypt.Net.BCrypt.HashPassword(newPassword);
+		emp.User.UpdatedAt = DateTime.UtcNow;
+
+		List<RefreshToken> activeTokens = await _db.RefreshTokens
+			.Where((RefreshToken t) => t.UserId == emp.UserId && !t.IsRevoked)
+			.ToListAsync();
+		foreach (RefreshToken t in activeTokens)
+		{
+			t.IsRevoked = true;
+		}
+
+		await _db.SaveChangesAsync();
+		return (true, null);
+	}
+
 	private string GenerateJwt(User user)
 	{
 		SymmetricSecurityKey key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_config["Jwt:Key"]));
