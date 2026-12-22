@@ -108,6 +108,9 @@ builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<PayrollService>();
 builder.Services.AddScoped<SalaryChangeRequestService>();
 builder.Services.AddScoped<AttendanceAdjustmentRequestService>();
+builder.Services.AddScoped<TrainingService>();
+builder.Services.AddSingleton<TrainingMediaStorage>();
+builder.Services.Configure<TrainingLimits>(builder.Configuration.GetSection("TrainingLimits"));
 builder.Services.AddScoped<EmployeeStorePendingChangeService>();
 builder.Services.AddScoped<RecruitmentEmailService>();
 builder.Services.Configure<SmtpEmailOptions>(builder.Configuration.GetSection(SmtpEmailOptions.SectionName));
@@ -155,7 +158,9 @@ await AttendanceAdjustmentSchemaEnsure.EnsureAsync(app.Services);
 // Static files for career uploads
 var webRoot = Path.Combine(app.Environment.ContentRootPath, "wwwroot");
 Directory.CreateDirectory(Path.Combine(webRoot, "uploads", "careers"));
-app.UseStaticFiles();
+// Training images live in wwwroot but are served only by the authorized media API.
+app.UseWhen(context => !context.Request.Path.StartsWithSegments("/uploads/training", StringComparison.OrdinalIgnoreCase),
+    files => files.UseStaticFiles());
 
 // ── Middleware pipeline ───────────────────────────────────────────────────────
 app.UseMiddleware<ExceptionMiddleware>();

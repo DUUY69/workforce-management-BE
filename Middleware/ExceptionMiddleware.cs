@@ -25,6 +25,11 @@ public class ExceptionMiddleware
 		{
 			await _next(context);
 		}
+        catch (WorkforceManagement.Api.Services.TrainingException ex)
+        {
+            context.Response.StatusCode = ex.StatusCode;
+            await context.Response.WriteAsJsonAsync(ApiResponse.Fail(ex.Message));
+        }
         catch (WorkforceManagement.Api.Services.SalaryChangeException ex)
         {
             context.Response.StatusCode = ex.StatusCode;

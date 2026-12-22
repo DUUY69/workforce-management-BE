@@ -336,7 +336,8 @@ public sealed partial class WfAssistantExecutor
 
     private async Task<WfAssistantExecutionResult> AnnouncementsListAsync(WfAssistantExecutionContext ctx)
     {
-        var list = await _db.Announcements.AsNoTracking().Where(a => a.IsActive)
+        var visible = await AnnouncementVisibility.QueryAsync(_db, ctx.UserCtx.User, activeOnly: true);
+        var list = await visible
             .OrderByDescending(a => a.CreatedAt).Take(5).ToListAsync();
         if (list.Count == 0) return Ok("Không có thông báo.", "/dashboard/announcements");
         var lines = list.Select(a => $"• {a.Title}");

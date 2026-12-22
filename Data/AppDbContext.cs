@@ -5,6 +5,20 @@ namespace WorkforceManagement.Api.Data;
 
 public class AppDbContext : DbContext
 {
+	public DbSet<TrainingContentBlock> TrainingContentBlocks => Set<TrainingContentBlock>();
+    public DbSet<TrainingVideoProgress> TrainingVideoProgress => Set<TrainingVideoProgress>();
+    public DbSet<TrainingMediaAsset> TrainingMediaAssets => Set<TrainingMediaAsset>();
+    public DbSet<TrainingCourse> TrainingCourses => Set<TrainingCourse>();
+	public DbSet<TrainingCourseRevision> TrainingCourseRevisions => Set<TrainingCourseRevision>();
+	public DbSet<TrainingQuestion> TrainingQuestions => Set<TrainingQuestion>();
+	public DbSet<TrainingOption> TrainingOptions => Set<TrainingOption>();
+	public DbSet<TrainingDeliveryBatch> TrainingDeliveryBatches => Set<TrainingDeliveryBatch>();
+	public DbSet<TrainingCourseAssignment> TrainingCourseAssignments => Set<TrainingCourseAssignment>();
+	public DbSet<TrainingAssignmentStore> TrainingAssignmentStores => Set<TrainingAssignmentStore>();
+	public DbSet<TrainingQuizDraftAnswer> TrainingQuizDraftAnswers => Set<TrainingQuizDraftAnswer>();
+	public DbSet<TrainingQuizAttempt> TrainingQuizAttempts => Set<TrainingQuizAttempt>();
+	public DbSet<TrainingQuizAttemptAnswer> TrainingQuizAttemptAnswers => Set<TrainingQuizAttemptAnswer>();
+	public DbSet<TrainingAssignmentAdjustment> TrainingAssignmentAdjustments => Set<TrainingAssignmentAdjustment>();
 	public DbSet<User> Users => Set<User>();
 
 	public DbSet<Employee> Employees => Set<Employee>();
@@ -86,6 +100,8 @@ public class AppDbContext : DbContext
 
 	protected override void OnModelCreating(ModelBuilder mb)
 	{
+        TrainingModel.Configure(mb, Database.IsSqlServer());
+        TrainingContentModel.Configure(mb);
         mb.Entity<AttendanceAdjustmentRequest>(e =>
         {
             e.ToTable("AttendanceAdjustmentRequests", t => {

@@ -531,7 +531,8 @@ public sealed partial class WfAssistantExecutor
 
     private async Task<WfAssistantExecutionResult> AnnouncementsUnreadAsync(WfAssistantExecutionContext ctx)
     {
-        var count = await _db.Announcements.AsNoTracking().CountAsync(a => a.IsActive);
+        var visible = await AnnouncementVisibility.QueryAsync(_db, ctx.UserCtx.User, activeOnly: true);
+        var count = await visible.CountAsync();
         return Ok(count > 0
             ? $"Có {count} thông báo đang hiển thị. Mở mục Thông báo để xem."
             : "Không có thông báo mới.",

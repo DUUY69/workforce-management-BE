@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using WorkforceManagement.Api.Data;
 using WorkforceManagement.Api.Models;
+using WorkforceManagement.Api.Services;
 
 namespace WorkforceManagement.Api.Controllers;
 
@@ -37,19 +38,8 @@ public class AnnouncementsController : ControllerBase
 	[HttpGet]
 	public async Task<IActionResult> GetAll([FromQuery] bool? activeOnly)
 	{
-		IQueryable<Announcement> q = _db.Announcements.Include((Announcement a) => a.Creator).Include((Announcement a) => a.AnnouncementStores).ThenInclude((AnnouncementStore s) => s.Store)
-			.AsQueryable();
-		if (activeOnly == true)
-		{
-			q = q.Where((Announcement a) => a.IsActive);
-		}
-		if (!IsAdmin)
-		{
-			List<int> myStoreIds = await (from es in _db.EmployeeStores
-				where es.Employee.UserId == CurrentUserId
-				select es.StoreId).ToListAsync();
-			q = q.Where((Announcement a) => a.Scope == "AllStores" || a.AnnouncementStores.Any((AnnouncementStore s) => myStoreIds.Contains(s.StoreId)));
-		}
+		var visible = await AnnouncementVisibility.QueryAsync(_db, User, activeOnly == true);
+		IQueryable<Announcement> q = visible.Include(a => a.Creator).Include(a => a.AnnouncementStores).ThenInclude(s => s.Store);
 		return Ok(ApiResponse<List<AnnouncementDto>>.Ok((await q.OrderByDescending((Announcement a) => a.CreatedAt).ToListAsync()).Select(MapDto).ToList()));
 	}
 
